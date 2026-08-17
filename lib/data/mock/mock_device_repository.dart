@@ -13,6 +13,7 @@ class MockDeviceRepository extends DeviceRepository {
     _snapshot = DeviceSnapshot(
       name: '우리 집 인덕션',
       isPoweredOn: true,
+      isCooking: true,
       currentTemperature: 82,
       heatLevel: 7,
       flameDetected: false,
@@ -52,11 +53,11 @@ class MockDeviceRepository extends DeviceRepository {
       GuardNotification(
         id: 'alert-1',
         title: '조리가 안전하게 종료됐어요',
-        message: '34분 동안 사용 후 전원이 꺼졌습니다.',
+        message: '34분 동안 사용 후 조리가 종료되었습니다.',
         level: AlertLevel.info,
         createdAt: now.subtract(const Duration(hours: 2)),
         isRead: false,
-        actionTaken: '전원 종료 확인',
+        actionTaken: '조리 종료 확인',
       ),
       GuardNotification(
         id: 'alert-2',
@@ -71,7 +72,7 @@ class MockDeviceRepository extends DeviceRepository {
       ),
       GuardNotification(
         id: 'alert-3',
-        title: '자동으로 전원을 차단했어요',
+        title: '자동으로 조리를 종료했어요',
         message: '과열 위험을 감지해 인덕션을 정지했습니다.',
         level: AlertLevel.danger,
         createdAt: now.subtract(const Duration(days: 3, hours: 5, minutes: 2)),
@@ -79,7 +80,7 @@ class MockDeviceRepository extends DeviceRepository {
         type: GuardNotificationType.automaticShutdown,
         measuredTemperature: 203,
         temperatureLimit: 200,
-        actionTaken: '자동 전원 차단 완료',
+        actionTaken: '자동 조리 종료 완료',
       ),
       GuardNotification(
         id: 'alert-4',
@@ -133,29 +134,80 @@ class MockDeviceRepository extends DeviceRepository {
     if (token != _commandToken) return;
     _snapshot = _snapshot.copyWith(
       isPoweredOn: enabled,
-      heatLevel: enabled ? 1 : 0,
+      isCooking: false,
+      heatLevel: 0,
       lastUpdated: DateTime.now(),
-      cookingStartedAt: enabled ? DateTime.now() : null,
-      clearCookingStartedAt: !enabled,
-      clearTimer: !enabled,
+      clearCookingStartedAt: true,
+      clearTimer: true,
       commandState: CommandState.applied,
       commandMessage: enabled ? '전원이 켜졌어요' : '전원이 꺼졌어요',
     );
     _temperatureWarningSent = false;
     if (!enabled) {
       _addNotification(
-        title: '조리가 종료됐어요',
-        message: '사용자 조작으로 인덕션 전원이 꺼졌습니다.',
+        title: '인덕션 전원이 꺼졌어요',
+        message: '사용자 조작으로 기기 전원이 꺼졌습니다.',
         level: AlertLevel.info,
-        actionTaken: '전원 종료 확인',
+        actionTaken: '전원 끄기 확인',
       );
     }
     notifyListeners();
   }
 
   @override
-  Future<void> setHeatLevel(int level) async {
+  Future<void> startCooking() async {
     if (!_snapshot.isPoweredOn ||
+        _snapshot.isCooking ||
+        _snapshot.connection == DeviceConnection.offline) {
+      return;
+    }
+    final token = ++_commandToken;
+    _setPending('조리 시작 중');
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (token != _commandToken) return;
+    _snapshot = _snapshot.copyWith(
+      isCooking: true,
+      heatLevel: 1,
+      cookingStartedAt: DateTime.now(),
+      lastUpdated: DateTime.now(),
+      commandState: CommandState.applied,
+      commandMessage: '조리를 시작했어요',
+    );
+    _temperatureWarningSent = false;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> finishCooking() async {
+    if (!_snapshot.isCooking ||
+        _snapshot.connection == DeviceConnection.offline) {
+      return;
+    }
+    final token = ++_commandToken;
+    _setPending('조리 종료 중');
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (token != _commandToken) return;
+    _snapshot = _snapshot.copyWith(
+      isCooking: false,
+      heatLevel: 0,
+      clearTimer: true,
+      clearCookingStartedAt: true,
+      lastUpdated: DateTime.now(),
+      commandState: CommandState.applied,
+      commandMessage: '조리가 종료됐어요',
+    );
+    _addNotification(
+      title: '조리가 종료됐어요',
+      message: '인덕션 전원은 켜진 상태로 대기합니다.',
+      level: AlertLevel.info,
+      actionTaken: '가열 종료 확인',
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setHeatLevel(int level) async {
+    if (!_snapshot.isCooking ||
         _snapshot.connection == DeviceConnection.offline) {
       return;
     }
@@ -232,7 +284,7 @@ class MockDeviceRepository extends DeviceRepository {
 
   @override
   Future<void> startCookingTimer(Duration duration) async {
-    if (!_snapshot.isPoweredOn ||
+    if (!_snapshot.isCooking ||
         _snapshot.connection == DeviceConnection.offline ||
         duration <= Duration.zero) {
       return;
@@ -256,7 +308,7 @@ class MockDeviceRepository extends DeviceRepository {
   @override
   Future<void> extendCookingTimer(Duration duration) async {
     final currentEnd = _snapshot.timerEndsAt;
-    if (!_snapshot.isPoweredOn ||
+    if (!_snapshot.isCooking ||
         currentEnd == null ||
         !currentEnd.isAfter(DateTime.now()) ||
         duration <= Duration.zero) {
@@ -292,6 +344,7 @@ class MockDeviceRepository extends DeviceRepository {
     final token = ++_commandToken;
     _snapshot = _snapshot.copyWith(
       isPoweredOn: false,
+      isCooking: false,
       heatLevel: 0,
       commandState: CommandState.pending,
       commandMessage: '긴급 정지 확인 중',
@@ -355,7 +408,7 @@ class MockDeviceRepository extends DeviceRepository {
   }
 
   void _tick() {
-    if (!_snapshot.isPoweredOn ||
+    if (!_snapshot.isCooking ||
         _snapshot.connection == DeviceConnection.offline) {
       return;
     }
@@ -398,7 +451,7 @@ class MockDeviceRepository extends DeviceRepository {
 
   bool _evaluateTemperatureProtection() {
     final policy = _snapshot.safetyPolicy;
-    if (!policy.temperatureProtectionEnabled || !_snapshot.isPoweredOn) {
+    if (!policy.temperatureProtectionEnabled || !_snapshot.isCooking) {
       return false;
     }
     final temperature = _snapshot.currentTemperature;
@@ -435,20 +488,20 @@ class MockDeviceRepository extends DeviceRepository {
 
     switch (reason) {
       case SafetyTripReason.overTemperature:
-        title = '제한 온도를 넘어 자동 차단했어요';
+        title = '제한 온도를 넘어 조리를 종료했어요';
         message =
             '현재 ${temperature.toStringAsFixed(0)}°C · 설정 ${limit.toStringAsFixed(0)}°C';
-        commandMessage = '과열 보호로 전원이 차단됐어요';
+        commandMessage = '과열 보호로 조리가 종료됐어요';
         type = GuardNotificationType.automaticShutdown;
       case SafetyTripReason.timerExpired:
-        title = '타이머가 끝나 전원을 차단했어요';
-        message = '설정한 조리 시간이 끝나 인덕션을 안전하게 종료했습니다.';
-        commandMessage = '타이머 종료로 전원이 차단됐어요';
+        title = '타이머가 끝나 조리를 종료했어요';
+        message = '설정한 시간이 끝나 가열을 멈추고 대기 상태로 전환했습니다.';
+        commandMessage = '타이머 종료로 조리를 마쳤어요';
         type = GuardNotificationType.timerFinished;
       case SafetyTripReason.maxCookingTime:
         title = '최대 사용시간에 도달했어요';
-        message = '장시간 사용을 감지해 인덕션 전원을 자동으로 차단했습니다.';
-        commandMessage = '최대 사용시간으로 전원이 차단됐어요';
+        message = '장시간 사용을 감지해 조리를 자동으로 종료했습니다.';
+        commandMessage = '최대 사용시간으로 조리를 마쳤어요';
         type = GuardNotificationType.automaticShutdown;
       case SafetyTripReason.emergencyStop:
         title = '긴급 정지가 실행됐어요';
@@ -459,7 +512,10 @@ class MockDeviceRepository extends DeviceRepository {
 
     _commandToken++;
     _snapshot = _snapshot.copyWith(
-      isPoweredOn: false,
+      isPoweredOn: reason == SafetyTripReason.emergencyStop
+          ? false
+          : _snapshot.isPoweredOn,
+      isCooking: false,
       heatLevel: 0,
       clearTimer: true,
       clearCookingStartedAt: true,
@@ -478,7 +534,9 @@ class MockDeviceRepository extends DeviceRepository {
       temperatureLimit: reason == SafetyTripReason.overTemperature
           ? limit
           : null,
-      actionTaken: '자동 전원 차단 완료',
+      actionTaken: reason == SafetyTripReason.emergencyStop
+          ? '긴급 전원 차단 완료'
+          : '자동 조리 종료 완료',
     );
     notifyListeners();
   }

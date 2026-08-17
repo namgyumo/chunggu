@@ -4,47 +4,55 @@ import 'package:kitchen_guard/core/models/guard_notification.dart';
 import 'package:kitchen_guard/data/mock/mock_device_repository.dart';
 
 void main() {
-  test(
-    'turns power off and records an alert when the limit is exceeded',
-    () async {
-      final repository = MockDeviceRepository();
-      addTearDown(repository.dispose);
+  test('ends cooking but keeps power on when the limit is exceeded', () async {
+    final repository = MockDeviceRepository();
+    addTearDown(repository.dispose);
 
-      await repository.setTemperatureLimit(50);
+    await repository.setTemperatureLimit(50);
 
-      expect(repository.snapshot.isPoweredOn, isFalse);
-      expect(
-        repository.snapshot.lastTripReason,
-        SafetyTripReason.overTemperature,
-      );
-      expect(
-        repository.notifications.first.type,
-        GuardNotificationType.automaticShutdown,
-      );
-      expect(repository.notifications.first.isRead, isFalse);
-      expect(repository.notifications.first.actionTaken, '자동 전원 차단 완료');
-    },
-  );
+    expect(repository.snapshot.isPoweredOn, isTrue);
+    expect(repository.snapshot.isCooking, isFalse);
+    expect(
+      repository.snapshot.lastTripReason,
+      SafetyTripReason.overTemperature,
+    );
+    expect(
+      repository.notifications.first.type,
+      GuardNotificationType.automaticShutdown,
+    );
+    expect(repository.notifications.first.isRead, isFalse);
+    expect(repository.notifications.first.actionTaken, '자동 조리 종료 완료');
+  });
 
-  test(
-    'timer expiry turns power off and records a timer notification',
-    () async {
-      final repository = MockDeviceRepository();
-      addTearDown(repository.dispose);
+  test('timer expiry ends cooking without turning device power off', () async {
+    final repository = MockDeviceRepository();
+    addTearDown(repository.dispose);
 
-      await repository.startCookingTimer(const Duration(milliseconds: 100));
-      expect(repository.snapshot.timerEndsAt, isNotNull);
+    await repository.startCookingTimer(const Duration(milliseconds: 100));
+    expect(repository.snapshot.timerEndsAt, isNotNull);
 
-      await Future<void>.delayed(const Duration(milliseconds: 1100));
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
 
-      expect(repository.snapshot.isPoweredOn, isFalse);
-      expect(repository.snapshot.lastTripReason, SafetyTripReason.timerExpired);
-      expect(
-        repository.notifications.first.type,
-        GuardNotificationType.timerFinished,
-      );
-    },
-  );
+    expect(repository.snapshot.isPoweredOn, isTrue);
+    expect(repository.snapshot.isCooking, isFalse);
+    expect(repository.snapshot.lastTripReason, SafetyTripReason.timerExpired);
+    expect(
+      repository.notifications.first.type,
+      GuardNotificationType.timerFinished,
+    );
+  });
+
+  test('manual cooking finish leaves the induction powered on', () async {
+    final repository = MockDeviceRepository();
+    addTearDown(repository.dispose);
+
+    await repository.finishCooking();
+
+    expect(repository.snapshot.isPoweredOn, isTrue);
+    expect(repository.snapshot.isCooking, isFalse);
+    expect(repository.snapshot.heatLevel, 0);
+    expect(repository.snapshot.commandMessage, '조리가 종료됐어요');
+  });
 
   test('single notification read state is updated', () {
     final repository = MockDeviceRepository();
