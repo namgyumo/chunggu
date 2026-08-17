@@ -1,0 +1,48 @@
+# ==========================================
+# OS & Editors
+# ==========================================
+.DS_Store
+.DS_Store?
+._*
+.idea/
+*.iml
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# ==========================================
+# Secrets - 절대 커밋하지 말 것
+# ==========================================
+.env
+.env.local
+*.pem
+*.key
+*.cert
+serviceAccountKey.json
+*firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist
+firebase_options.dart
+
+# ==========================================
+# Python (raspberry/)
+# ==========================================
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ==========================================
+# Flutter/Dart (flutter/)
+# ==========================================
+flutter/.dart_tool/
+flutter/.flutter-plugins
+flutter/.flutter-plugins-dependencies
+flutter/.pub-cache/
+flutter/.pub/
+flutter/build/
+flutter/**/ios/Pods/
+flutter/**/ios/.symlinks/
+flutter/**/ios/Flutter/.last_build_id
