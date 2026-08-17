@@ -98,6 +98,9 @@ class _RecordingNotificationService implements SystemNotificationService {
   Future<bool> requestPermission() async => true;
 
   @override
+  Future<bool> openNotificationSettings() async => false;
+
+  @override
   void setAppInForeground(bool isInForeground) {}
 
   @override

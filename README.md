@@ -6,7 +6,7 @@
 ## 현재 구현 범위
 
 - 앱 시작 및 최초 기기 등록 온보딩
-- QR 코드 촬영 또는 기기 키 직접 입력 화면의 모의 동작
+- 실제 카메라 QR 코드 촬영 또는 기기 키 직접 입력
 - 실시간 상태 대시보드와 온도 그래프
 - 인덕션 전원과 조리 시작·종료를 분리한 제어 상태
 - 1분 단위로 직접 설정하는 다이얼 조리 타이머
@@ -19,7 +19,7 @@
 
 현재 센서 데이터와 명령 응답은 모두
 [`MockDeviceRepository`](lib/data/mock/mock_device_repository.dart)에서 제공합니다.
-QR 인식과 기기 키 검증도 아직 실제 카메라·서버 통신이 아니라 화면 상태를 확인하기 위한 모의 동작입니다.
+QR 인식은 실제 카메라와 ML Kit로 동작합니다. 인식한 기기 키의 서버 유효성·만료·중복 검증은 아직 모의 응답입니다.
 
 ## 실행 및 검증
 
@@ -61,7 +61,7 @@ KitchenGuardApp ───────────────────── 
 | 기능 | 화면 시작점 | 현재 데이터·동작 | 실제 연동 접점 |
 | --- | --- | --- | --- |
 | 앱 시작/최초 설정 | [`KitchenGuardApp`](lib/app/kitchen_guard_app.dart) | 메모리의 `initialSetupCompleted` 값으로 진입 화면 결정 | 로컬 설정 저장소에서 최초 등록 완료 여부 조회 |
-| QR 등록 | [`DeviceRegistrationFlow`](lib/features/onboarding/device_registration_flow.dart) | 버튼 입력 후 샘플 QR 키를 인식한 것으로 처리 | 카메라 QR payload를 읽어 등록 서비스에 전달 |
+| QR 등록 | [`DeviceRegistrationFlow`](lib/features/onboarding/device_registration_flow.dart) | 카메라로 QR payload를 읽고 키·URL·JSON 형식을 기기 키로 변환 | 인식한 키를 등록 서비스에 전달해 유효성·귀속 확인 |
 | 키 직접 입력 | `DeviceRegistrationFlow` | 8~20자 영문·숫자 키를 화면에서 형식 검증 | 서버에서 키 유효성·만료·중복 등록 확인 후 사용자 계정에 귀속 |
 | 연결 상태 | 대시보드와 설정 화면 | `snapshot.connection` | 등록된 device ID의 heartbeat 또는 실시간 채널 상태를 `DeviceConnection`으로 변환 |
 | 실시간 센서 | [`DashboardScreen`](lib/features/dashboard/dashboard_screen.dart) | mock 온도 상승과 고정 센서 값 | MQTT, WebSocket 또는 Firestore 구독 결과로 `DeviceSnapshot` 갱신 |
@@ -69,7 +69,7 @@ KitchenGuardApp ───────────────────── 
 | 조리 시작·종료 | `DashboardScreen` | `startCooking`, `finishCooking` | 전원은 유지한 채 가열 세션만 시작하거나 종료 |
 | 화력 제어 | `DashboardScreen` | `repository.setHeatLevel` | 조리 중에만 화력 명령 전송, 허용 범위 검증, ACK 반영 |
 | 온도 보호 | `DashboardScreen` | `setTemperatureProtectionEnabled`, `setTemperatureLimit` | 정책을 기기 제어부에 저장하고 적용 결과 구독 |
-| 조리 타이머 | `DashboardScreen` | 다이얼로 1분 단위 설정·변경·취소 | 설정 시간을 기기 타이머 또는 서버 작업과 동기화 |
+| 조리 타이머 | `DashboardScreen` | 다이얼로 1분 단위 설정·변경·취소, Android 알림센터 카운트다운, iOS Live Activity | 설정 시간을 기기 타이머 또는 서버 작업과 동기화 |
 | 긴급 정지 | `DashboardScreen` | `repository.emergencyStop` | 최우선 정지 명령 전송과 실제 차단 ACK 확인 |
 | 조리 이력 | [`HistoryScreen`](lib/features/history/history_screen.dart) | `repository.sessions` | Firestore, REST API 또는 로컬 DB 조회 |
 | 알림 목록 | [`NotificationsScreen`](lib/features/notifications/notifications_screen.dart) | `repository.notifications` | 서버 알림 이력과 읽음 상태 동기화 |
@@ -124,8 +124,8 @@ Future<void> emergencyStop();
 
 ## QR 및 기기 키 등록 접점
 
-현재 [`DeviceRegistrationFlow`](lib/features/onboarding/device_registration_flow.dart)의 QR 인식과
-키 검증 상태는 위젯 내부의 `Timer`로 전환됩니다. 실제 연동에서는 등록 로직을 별도 서비스로 추출합니다.
+현재 [`DeviceRegistrationFlow`](lib/features/onboarding/device_registration_flow.dart)의 QR 인식은
+`mobile_scanner`의 실제 카메라 프리뷰를 사용합니다. 인식 후 키 검증 상태만 위젯 내부의 `Timer`로 전환되며, 실제 연동에서는 등록 로직을 별도 서비스로 추출합니다.
 
 권장 계약 예시는 다음과 같습니다.
 
@@ -146,8 +146,8 @@ abstract interface class DeviceRegistrationService {
 5. 등록된 device ID로 `DeviceRepository`의 실시간 데이터 구독을 시작합니다.
 6. 첫 기기 상태를 정상 수신하면 등록 완료 화면을 표시합니다.
 
-카메라 권한 거부, 잘못된 QR, 존재하지 않는 키, 만료된 키, 이미 등록된 기기,
-네트워크 오류 상태도 화면에 추가해야 합니다. QR에는 원본 기기 키 또는 등록 URL을 담을 수 있지만,
+카메라 권한 거부와 잘못된 QR은 현재 스캔 화면에서 안내합니다. 존재하지 않는 키, 만료된 키, 이미 등록된 기기,
+네트워크 오류 상태는 등록 API 연동 때 추가해야 합니다. QR에는 원본 기기 키, 등록 URL 또는 `deviceKey` JSON을 담을 수 있으며,
 앱은 두 입력 방식을 최종적으로 같은 `registerWithKey` 규칙으로 처리하는 편이 단순합니다.
 
 기기 키는 비밀번호처럼 취급합니다. 로그나 분석 이벤트에 원문을 기록하지 않고,
@@ -243,20 +243,31 @@ Firebase를 사용하는 경우에도 `FirebaseDeviceRepository`처럼 같은 �
 
 ## 앱 밖 시스템 알림과 조리 타이머
 
-Android 13 이상에서는 기기 등록을 마친 직후 시스템 알림 권한을 요청합니다. 권한을 허용하면 다음처럼 동작합니다.
+Android 13 이상에서는 앱 시작 직후 시스템 알림 권한을 요청합니다. 권한을 허용하면 다음처럼 동작합니다.
 
 - 조리 타이머를 시작하면 알림센터에 남은 시간이 초 단위로 표시됩니다.
 - 타이머를 연장하거나 취소하면 알림센터의 타이머도 함께 갱신되거나 제거됩니다.
 - 타이머 종료 알림은 Android에 예약되므로 앱이 백그라운드이거나 프로세스가 종료된 뒤에도 표시됩니다.
-- 과열, 자동 조리 종료, 긴급 정지 같은 알림은 앱이 백그라운드일 때 시스템 알림으로 표시됩니다.
+- 과열, 자동 조리 종료, 긴급 정지 같은 알림은 앱 사용 중이거나 백그라운드일 때 시스템 알림으로 표시됩니다.
 - 새 위험·상태 알림은 앱 사용 중에도 헤드업 팝업으로 표시되고 전체 내용이 잠금화면에 노출됩니다.
-- 위험 알림과 타이머 종료는 전체화면 긴급 알림 권한이 허용된 Android 기기에서 잠금화면 위에 표시되고 화면 켜기를 시도합니다.
-- 진행 중인 타이머는 상단 상태표시줄 아이콘과 알림센터 카운트다운으로 계속 확인할 수 있습니다.
+- 알림은 잠금화면에서 앱을 자동으로 열지 않으며 사용자가 알림을 직접 눌렀을 때만 앱으로 이동합니다.
+- 알림 소리·진동·무음은 휴대폰 모드와 Android 알림 채널의 사용자 설정을 따릅니다.
+- 진행 중인 타이머는 일반 상태표시줄 아이콘과 알림센터 카운트다운으로 계속 확인할 수 있습니다.
+- iOS 16.1 이상에서는 잠금화면 Live Activity가 표시되며, Dynamic Island가 있는 iPhone에서는 컴팩트·확장·미니멀 형태로 남은 시간이 표시됩니다.
 - 대시보드의 `현재/최근 조리 시간` 카드와 이력 카드에서 조리 시작·종료 시각을 확인할 수 있습니다.
 
 에뮬레이터에서는 앱에서 타이머를 시작한 뒤 홈 버튼을 누르고 화면 위에서 아래로 내려 알림센터를 확인합니다. 알림이 보이지 않으면 Android의 `설정 > 알림 > 앱 알림 > kitchen_guard`에서 알림 허용 상태를 확인합니다.
 
-Android 14 이상은 전체화면 알림을 별도 권한으로 관리합니다. 최초 권한 요청 뒤 표시되는 시스템 설정에서 허용해야 화면이 꺼진 상태의 긴급 알림이 전체화면으로 열립니다. 허용하지 않으면 잠금화면의 확장 헤드업 알림으로 표시되며, 잠금화면 내용·팝업·소리·상태표시줄 아이콘은 사용자가 Android 알림 채널 설정에서 언제든 변경할 수 있습니다.
+잠금화면 내용·팝업·소리·진동·상태표시줄 아이콘은 사용자가 Android 알림 채널 설정에서 언제든 변경할 수 있습니다.
+
+iOS Live Activity는 [`KitchenGuardLiveActivity`](ios/KitchenGuardLiveActivity) 확장 타깃에서 그리며, [`AppDelegate.swift`](ios/Runner/AppDelegate.swift)의 플랫폼 채널이 시작·연장·취소를 ActivityKit으로 전달합니다. 실제 iPhone에서 확인할 때는 다음 조건이 필요합니다.
+
+1. iOS 16.1 이상에서 앱의 `설정 > Kitchen Guard > 실시간 현황`을 허용합니다.
+2. 앱에서 조리 타이머를 시작한 뒤 홈 화면 또는 잠금화면으로 이동합니다.
+3. Dynamic Island 지원 iPhone에서는 상단 섬을 길게 눌러 확장 화면도 확인합니다.
+4. 타이머 연장·취소·조리 종료 시 Live Activity가 함께 갱신되거나 제거되는지 확인합니다.
+
+Windows에서는 iOS 앱과 WidgetKit 확장을 빌드할 수 없습니다. iOS 실기기 검증과 서명은 macOS의 Xcode에서 `ios/Runner.xcworkspace`를 열고 Runner 타깃의 Team을 선택한 뒤 실행해야 합니다. 앱 버전을 변경하면 Runner와 `KitchenGuardLiveActivity` 확장 타깃의 Version/Build 값도 같게 유지합니다.
 
 현재 센서와 기기 연결은 `MockDeviceRepository`가 앱 프로세스 안에서 모의로 생성합니다. 따라서 앱이 완전히 종료된 동안 새로 발생하는 과열·연결 끊김 알림까지 받으려면 실제 기기 이벤트를 서버로 전달하고 FCM/APNs 푸시를 추가해야 합니다. 로컬에 이미 설정된 타이머의 종료 알림은 이와 별개로 동작합니다.
 
@@ -264,12 +275,11 @@ Android 14 이상은 전체화면 알림을 별도 권한으로 관리합니다.
 
 1. `DeviceRegistrationService`와 `SetupStore` 계약을 추가합니다.
 2. 등록 키 발급·검증·기기 귀속 API를 구현합니다.
-3. QR 카메라 인식과 플랫폼 권한 처리를 연결합니다.
-4. `DeviceRegistrationFlow`의 `Timer`를 등록 API 응답으로 교체합니다.
-5. device ID와 등록 완료 여부를 저장하되 원본 키는 저장하지 않습니다.
-6. `DeviceRepository` 실제 구현체에서 실시간 센서 데이터와 명령 ACK를 매핑합니다.
-7. 잘못된 키·중복 등록·네트워크 오류·등록 해제 화면 상태를 추가합니다.
-8. 실제 기기 없이 검증할 수 있도록 등록 서비스와 repository mock 테스트를 유지합니다.
+3. `DeviceRegistrationFlow`의 `Timer`를 등록 API 응답으로 교체합니다.
+4. device ID와 등록 완료 여부를 저장하되 원본 키는 저장하지 않습니다.
+5. `DeviceRepository` 실제 구현체에서 실시간 센서 데이터와 명령 ACK를 매핑합니다.
+6. 잘못된 키·중복 등록·네트워크 오류·등록 해제 화면 상태를 추가합니다.
+7. 실제 기기 없이 검증할 수 있도록 등록 서비스와 repository mock 테스트를 유지합니다.
 
 ## 테스트 접점
 

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../app/theme/app_theme.dart';
 
@@ -9,10 +11,17 @@ enum _SetupPage { welcome, registration, qrScanner }
 
 enum _RegistrationStage { idle, verifying, completed }
 
+typedef QrScannerBuilder = Widget Function(ValueChanged<String> onCodeDetected);
+
 class DeviceRegistrationFlow extends StatefulWidget {
-  const DeviceRegistrationFlow({super.key, required this.onCompleted});
+  const DeviceRegistrationFlow({
+    super.key,
+    required this.onCompleted,
+    this.qrScannerBuilder,
+  });
 
   final VoidCallback onCompleted;
+  final QrScannerBuilder? qrScannerBuilder;
 
   @override
   State<DeviceRegistrationFlow> createState() => _DeviceRegistrationFlowState();
@@ -25,10 +34,10 @@ class _DeviceRegistrationFlowState extends State<DeviceRegistrationFlow> {
   Timer? _stageTimer;
   bool _isScanning = false;
   String _registeredKey = '';
+  String? _qrError;
 
   bool get _isKeyValid {
-    final value = _keyController.text.replaceAll('-', '').trim();
-    return RegExp(r'^[A-Za-z0-9]{8,20}$').hasMatch(value);
+    return _isValidDeviceKey(_keyController.text);
   }
 
   @override
@@ -90,8 +99,10 @@ class _DeviceRegistrationFlowState extends State<DeviceRegistrationFlow> {
           _SetupPage.qrScanner => _QrScannerScreen(
             key: const ValueKey('qr-scanner'),
             isScanning: _isScanning,
+            errorMessage: _qrError,
+            scannerBuilder: widget.qrScannerBuilder,
             onBack: _goBack,
-            onScan: _scanQrCode,
+            onCodeDetected: _handleQrCode,
           ),
         },
       ),
@@ -108,7 +119,10 @@ class _DeviceRegistrationFlowState extends State<DeviceRegistrationFlow> {
 
   void _openQrScanner() {
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _page = _SetupPage.qrScanner);
+    setState(() {
+      _page = _SetupPage.qrScanner;
+      _qrError = null;
+    });
   }
 
   void _goBack() {
@@ -117,6 +131,7 @@ class _DeviceRegistrationFlowState extends State<DeviceRegistrationFlow> {
       setState(() {
         _page = _SetupPage.registration;
         _isScanning = false;
+        _qrError = null;
       });
       return;
     }
@@ -133,14 +148,18 @@ class _DeviceRegistrationFlowState extends State<DeviceRegistrationFlow> {
     _verifyKey(_keyController.text);
   }
 
-  void _scanQrCode() {
+  void _handleQrCode(String payload) {
     if (_isScanning) return;
-    setState(() => _isScanning = true);
-    _stageTimer?.cancel();
-    _stageTimer = Timer(const Duration(milliseconds: 1200), () {
-      if (!mounted) return;
-      _verifyKey('KG-QR8F-2M7P');
+    final deviceKey = _extractDeviceKey(payload);
+    if (deviceKey == null) {
+      setState(() => _qrError = '키친가드 기기 키가 포함된 QR 코드가 아닙니다.');
+      return;
+    }
+    setState(() {
+      _isScanning = true;
+      _qrError = null;
     });
+    _verifyKey(deviceKey);
   }
 
   void _verifyKey(String key) {
@@ -149,7 +168,7 @@ class _DeviceRegistrationFlowState extends State<DeviceRegistrationFlow> {
       _page = _SetupPage.registration;
       _stage = _RegistrationStage.verifying;
       _isScanning = false;
-      _registeredKey = key.trim().toUpperCase();
+      _registeredKey = _normalizeDeviceKey(key);
     });
     _stageTimer = Timer(const Duration(milliseconds: 1300), () {
       if (mounted) setState(() => _stage = _RegistrationStage.completed);
@@ -720,13 +739,17 @@ class _QrScannerScreen extends StatelessWidget {
   const _QrScannerScreen({
     super.key,
     required this.isScanning,
+    required this.errorMessage,
+    required this.scannerBuilder,
     required this.onBack,
-    required this.onScan,
+    required this.onCodeDetected,
   });
 
   final bool isScanning;
+  final String? errorMessage;
+  final QrScannerBuilder? scannerBuilder;
   final VoidCallback onBack;
-  final VoidCallback onScan;
+  final ValueChanged<String> onCodeDetected;
 
   @override
   Widget build(BuildContext context) {
@@ -774,50 +797,72 @@ class _QrScannerScreen extends StatelessWidget {
                     aspectRatio: 1,
                     child: Container(
                       constraints: const BoxConstraints(maxWidth: 330),
+                      clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
                         color: const Color(0xFF17223A),
                         borderRadius: BorderRadius.circular(28),
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF283550), Color(0xFF101A30)],
-                        ),
                       ),
                       child: Stack(
                         alignment: Alignment.center,
                         children: [
-                          Icon(
-                            Icons.qr_code_2_rounded,
-                            color: Colors.white.withValues(alpha: 0.13),
-                            size: 172,
+                          Positioned.fill(
+                            child:
+                                scannerBuilder?.call(onCodeDetected) ??
+                                _LiveQrCamera(onDetected: onCodeDetected),
                           ),
                           const Positioned.fill(
-                            child: CustomPaint(painter: _ScannerFramePainter()),
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                painter: _ScannerFramePainter(),
+                              ),
+                            ),
                           ),
-                          if (isScanning)
-                            TweenAnimationBuilder<double>(
-                              tween: Tween(begin: -82, end: 82),
-                              duration: const Duration(milliseconds: 1050),
-                              curve: Curves.easeInOut,
-                              builder: (context, value, child) {
-                                return Transform.translate(
-                                  offset: Offset(0, value),
-                                  child: child,
-                                );
-                              },
+                          if (errorMessage != null)
+                            Positioned(
+                              left: 18,
+                              right: 18,
+                              bottom: 18,
                               child: Container(
-                                width: 174,
-                                height: 2,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
                                 decoration: BoxDecoration(
-                                  color: AppColors.green,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: AppColors.green.withValues(
-                                        alpha: 0.65,
+                                  color: AppColors.red.withValues(alpha: 0.94),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  errorMessage!,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (isScanning)
+                            Positioned.fill(
+                              child: ColoredBox(
+                                color: const Color(0x990C1427),
+                                child: Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const CircularProgressIndicator(
+                                        color: Colors.white,
                                       ),
-                                      blurRadius: 9,
-                                    ),
-                                  ],
+                                      const SizedBox(height: 14),
+                                      Text(
+                                        '기기 키 확인 중…',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium
+                                            ?.copyWith(color: Colors.white),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -830,30 +875,111 @@ class _QrScannerScreen extends StatelessWidget {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 26, 24, 24),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  key: const Key('scan-qr-code-button'),
-                  onPressed: isScanning ? null : onScan,
-                  style: FilledButton.styleFrom(
-                    foregroundColor: AppColors.navy,
-                    backgroundColor: Colors.white,
-                    disabledBackgroundColor: Colors.white24,
-                    disabledForegroundColor: Colors.white70,
-                    minimumSize: const Size.fromHeight(56),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.camera_alt_outlined,
+                    color: Colors.white70,
+                    size: 18,
                   ),
-                  icon: Icon(
-                    isScanning
-                        ? Icons.center_focus_strong_rounded
-                        : Icons.qr_code_scanner_rounded,
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'QR 코드를 인식하면 자동으로 기기 키를 확인합니다. 카메라 권한을 허용해 주세요.',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        height: 1.45,
+                      ),
+                    ),
                   ),
-                  label: Text(isScanning ? 'QR 코드 확인 중…' : 'QR 코드 인식하기'),
-                ),
+                ],
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _LiveQrCamera extends StatefulWidget {
+  const _LiveQrCamera({required this.onDetected});
+
+  final ValueChanged<String> onDetected;
+
+  @override
+  State<_LiveQrCamera> createState() => _LiveQrCameraState();
+}
+
+class _LiveQrCameraState extends State<_LiveQrCamera> {
+  late final MobileScannerController _controller;
+  String? _lastValue;
+  DateTime? _lastDetectedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = MobileScannerController(
+      formats: const [BarcodeFormat.qrCode],
+      detectionSpeed: DetectionSpeed.noDuplicates,
+      autoZoom: true,
+    );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_controller.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MobileScanner(
+      key: const Key('live-qr-camera'),
+      controller: _controller,
+      fit: BoxFit.cover,
+      tapToFocus: true,
+      onDetect: (capture) {
+        for (final barcode in capture.barcodes) {
+          final value = barcode.rawValue?.trim();
+          if (value == null || value.isEmpty) continue;
+          final now = DateTime.now();
+          if (_lastValue == value &&
+              _lastDetectedAt != null &&
+              now.difference(_lastDetectedAt!) < const Duration(seconds: 2)) {
+            return;
+          }
+          _lastValue = value;
+          _lastDetectedAt = now;
+          widget.onDetected(value);
+          return;
+        }
+      },
+      errorBuilder: (context, error) {
+        return Container(
+          color: const Color(0xFF17223A),
+          padding: const EdgeInsets.all(24),
+          alignment: Alignment.center,
+          child: const Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.no_photography_outlined,
+                color: Colors.white,
+                size: 42,
+              ),
+              SizedBox(height: 12),
+              Text(
+                '카메라를 열 수 없습니다.\n휴대폰 설정에서 카메라 권한을 허용해 주세요.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white, height: 1.45),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -1148,4 +1274,47 @@ class _UpperCaseTextFormatter extends TextInputFormatter {
   ) {
     return newValue.copyWith(text: newValue.text.toUpperCase());
   }
+}
+
+bool _isValidDeviceKey(String value) {
+  final clean = _normalizeDeviceKey(value).replaceAll('-', '');
+  return RegExp(r'^[A-Z0-9]{8,20}$').hasMatch(clean);
+}
+
+String _normalizeDeviceKey(String value) {
+  return value.trim().replaceAll(RegExp(r'\s+'), '').toUpperCase();
+}
+
+String? _extractDeviceKey(String payload) {
+  final raw = payload.trim();
+  if (raw.isEmpty) return null;
+
+  final candidates = <String>[raw];
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map<String, dynamic>) {
+      for (final name in const ['key', 'deviceKey', 'device_key']) {
+        final value = decoded[name];
+        if (value is String) candidates.add(value);
+      }
+    }
+  } on FormatException {
+    // Plain keys and URLs are handled below.
+  }
+
+  final uri = Uri.tryParse(raw);
+  if (uri != null) {
+    for (final name in const ['key', 'deviceKey', 'device_key']) {
+      final value = uri.queryParameters[name];
+      if (value != null) candidates.add(value);
+    }
+    if (uri.pathSegments.isNotEmpty) candidates.add(uri.pathSegments.last);
+    if (uri.fragment.isNotEmpty) candidates.add(uri.fragment);
+  }
+
+  for (final candidate in candidates) {
+    final normalized = _normalizeDeviceKey(candidate);
+    if (_isValidDeviceKey(normalized)) return normalized;
+  }
+  return null;
 }

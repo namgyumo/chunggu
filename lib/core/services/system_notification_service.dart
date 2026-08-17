@@ -5,6 +5,8 @@ abstract interface class SystemNotificationService {
 
   Future<bool> requestPermission();
 
+  Future<bool> openNotificationSettings();
+
   void setAppInForeground(bool isInForeground);
 
   Future<void> showGuardNotification(GuardNotification notification);
@@ -23,7 +25,10 @@ class NoopSystemNotificationService implements SystemNotificationService {
   Future<void> initialize() async {}
 
   @override
-  Future<bool> requestPermission() async => false;
+  Future<bool> requestPermission() async => true;
+
+  @override
+  Future<bool> openNotificationSettings() async => false;
 
   @override
   void setAppInForeground(bool isInForeground) {}

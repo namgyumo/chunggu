@@ -1,8 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitchen_guard/app/kitchen_guard_app.dart';
+import 'package:kitchen_guard/core/services/system_notification_service.dart';
 
 void main() {
+  testWidgets('requests notification permission when the app starts', (
+    tester,
+  ) async {
+    final notificationService = _PermissionTestNotificationService();
+
+    await tester.pumpWidget(
+      KitchenGuardApp(notificationService: notificationService),
+    );
+    await tester.pumpAndSettle();
+
+    expect(notificationService.notificationPermissionRequests, 1);
+    expect(find.text('알림 권한이 필요해요'), findsOneWidget);
+    await tester.tap(find.text('설정 열기'));
+    await tester.pumpAndSettle();
+    expect(notificationService.notificationSettingsRequests, 1);
+  });
+
   testWidgets('registers a device with a manually entered key', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -34,15 +52,25 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    await tester.pumpWidget(const KitchenGuardApp());
+    await tester.pumpWidget(
+      KitchenGuardApp(
+        qrScannerBuilder: (onCodeDetected) => Center(
+          child: FilledButton(
+            key: const Key('fake-qr-detection-button'),
+            onPressed: () =>
+                onCodeDetected('kitchenguard://register?key=KG-QR8F-2M7P'),
+            child: const Text('테스트 QR 인식'),
+          ),
+        ),
+      ),
+    );
     await tester.tap(find.byKey(const Key('start-device-setup-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('open-qr-scanner-button')));
     await tester.pumpAndSettle();
 
     expect(find.text('QR 코드 스캔'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('scan-qr-code-button')));
-    await tester.pump(const Duration(milliseconds: 1300));
+    await tester.tap(find.byKey(const Key('fake-qr-detection-button')));
     await tester.pump(const Duration(milliseconds: 1400));
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -145,4 +173,21 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(const Key('timer-remaining-label')), findsOneWidget);
   });
+}
+
+class _PermissionTestNotificationService extends NoopSystemNotificationService {
+  int notificationPermissionRequests = 0;
+  int notificationSettingsRequests = 0;
+
+  @override
+  Future<bool> requestPermission() async {
+    notificationPermissionRequests += 1;
+    return false;
+  }
+
+  @override
+  Future<bool> openNotificationSettings() async {
+    notificationSettingsRequests += 1;
+    return true;
+  }
 }
