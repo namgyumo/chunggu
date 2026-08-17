@@ -17,6 +17,10 @@ abstract class DeviceRepository extends ChangeNotifier {
 
   Future<void> setPower(bool enabled);
 
+  Future<void> startCooking();
+
+  Future<void> finishCooking();
+
   Future<void> setHeatLevel(int level);
 
   Future<void> setTemperatureProtectionEnabled(bool enabled);

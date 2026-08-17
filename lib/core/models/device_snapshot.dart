@@ -15,6 +15,7 @@ class DeviceSnapshot {
   const DeviceSnapshot({
     required this.name,
     required this.isPoweredOn,
+    required this.isCooking,
     required this.currentTemperature,
     required this.heatLevel,
     required this.flameDetected,
@@ -33,6 +34,7 @@ class DeviceSnapshot {
 
   final String name;
   final bool isPoweredOn;
+  final bool isCooking;
   final double currentTemperature;
   final int heatLevel;
   final bool flameDetected;
@@ -68,6 +70,7 @@ class DeviceSnapshot {
   DeviceSnapshot copyWith({
     String? name,
     bool? isPoweredOn,
+    bool? isCooking,
     double? currentTemperature,
     int? heatLevel,
     bool? flameDetected,
@@ -88,6 +91,7 @@ class DeviceSnapshot {
     return DeviceSnapshot(
       name: name ?? this.name,
       isPoweredOn: isPoweredOn ?? this.isPoweredOn,
+      isCooking: isCooking ?? this.isCooking,
       currentTemperature: currentTemperature ?? this.currentTemperature,
       heatLevel: heatLevel ?? this.heatLevel,
       flameDetected: flameDetected ?? this.flameDetected,

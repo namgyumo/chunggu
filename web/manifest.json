@@ -1,11 +1,11 @@
 {
-    "name": "kitchen_guard",
-    "short_name": "kitchen_guard",
+    "name": "헤스티아",
+    "short_name": "헤스티아",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FFFFFF",
+    "theme_color": "#14213D",
+    "description": "우리 집 주방을 안전하게 지키는 헤스티아",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
