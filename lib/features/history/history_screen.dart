@@ -248,7 +248,7 @@ class _SessionCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _dateLabel(session.startedAt),
+                      _dayLabel(session.startedAt),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 3),
@@ -274,6 +274,42 @@ class _SessionCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.canvas,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _SessionTimePoint(
+                    icon: Icons.play_circle_outline_rounded,
+                    label: '시작',
+                    value: _dateTimeLabel(session.startedAt),
+                    color: AppColors.orange,
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8),
+                  child: Icon(
+                    Icons.arrow_forward_rounded,
+                    color: AppColors.muted,
+                    size: 18,
+                  ),
+                ),
+                Expanded(
+                  child: _SessionTimePoint(
+                    icon: Icons.stop_circle_outlined,
+                    label: '종료',
+                    value: _dateTimeLabel(session.endedAt),
+                    color: safe ? AppColors.green : AppColors.red,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           const Divider(height: 1),
           const SizedBox(height: 14),
           Row(
@@ -296,6 +332,48 @@ class _SessionCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SessionTimePoint extends StatelessWidget {
+  const _SessionTimePoint({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: const TextStyle(
+                color: AppColors.muted,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        Text(
+          value,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+        ),
+      ],
     );
   }
 }
@@ -357,12 +435,16 @@ class _EmptyHistory extends StatelessWidget {
   }
 }
 
-String _dateLabel(DateTime date) {
+String _dayLabel(DateTime date) {
   final now = DateTime.now();
   final isToday =
       now.year == date.year && now.month == date.month && now.day == date.day;
+  if (isToday) return '오늘 조리';
+  return '${date.month}월 ${date.day}일 조리';
+}
+
+String _dateTimeLabel(DateTime date) {
   final hour = date.hour.toString().padLeft(2, '0');
   final minute = date.minute.toString().padLeft(2, '0');
-  if (isToday) return '오늘 $hour:$minute';
-  return '${date.month}월 ${date.day}일 $hour:$minute';
+  return '${date.month}/${date.day} $hour:$minute';
 }

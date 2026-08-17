@@ -46,6 +46,8 @@ void main() {
   test('manual cooking finish leaves the induction powered on', () async {
     final repository = MockDeviceRepository();
     addTearDown(repository.dispose);
+    final startedAt = repository.snapshot.cookingStartedAt;
+    final previousSessionCount = repository.sessions.length;
 
     await repository.finishCooking();
 
@@ -53,6 +55,9 @@ void main() {
     expect(repository.snapshot.isCooking, isFalse);
     expect(repository.snapshot.heatLevel, 0);
     expect(repository.snapshot.commandMessage, '조리가 종료됐어요');
+    expect(repository.sessions, hasLength(previousSessionCount + 1));
+    expect(repository.sessions.first.startedAt, startedAt);
+    expect(repository.sessions.first.endedAt.isAfter(startedAt!), isTrue);
   });
 
   test('single notification read state is updated', () {

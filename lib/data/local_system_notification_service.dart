@@ -15,7 +15,6 @@ class LocalSystemNotificationService implements SystemNotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
-  bool _isAppInForeground = true;
   int _nextGuardNotificationId = 3000;
 
   @override
@@ -44,12 +43,16 @@ class LocalSystemNotificationService implements SystemNotificationService {
 
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        return await _plugin
-                .resolvePlatformSpecificImplementation<
-                  AndroidFlutterLocalNotificationsPlugin
-                >()
-                ?.requestNotificationsPermission() ??
-            false;
+        final androidPlugin = _plugin
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >();
+        final notificationsGranted =
+            await androidPlugin?.requestNotificationsPermission() ?? false;
+        if (notificationsGranted) {
+          await androidPlugin?.requestFullScreenIntentPermission();
+        }
+        return notificationsGranted;
       case TargetPlatform.iOS:
         return await _plugin
                 .resolvePlatformSpecificImplementation<
@@ -72,15 +75,14 @@ class LocalSystemNotificationService implements SystemNotificationService {
   }
 
   @override
-  void setAppInForeground(bool isInForeground) {
-    _isAppInForeground = isInForeground;
-  }
+  void setAppInForeground(bool isInForeground) {}
 
   @override
   Future<void> showGuardNotification(GuardNotification notification) async {
-    if (!_initialized || _isAppInForeground) return;
+    if (!_initialized) return;
 
-    final isDanger = notification.level != AlertLevel.info;
+    final isUrgent = notification.level == AlertLevel.danger;
+    final isSafetyAlert = notification.level != AlertLevel.info;
     await _plugin.show(
       id: _nextGuardNotificationId++,
       title: notification.title,
@@ -88,14 +90,24 @@ class LocalSystemNotificationService implements SystemNotificationService {
       payload: 'guard:${notification.id}',
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
-          isDanger ? 'kitchen_guard_danger' : 'kitchen_guard_status',
-          isDanger ? '안전 경고' : '기기 상태',
-          channelDescription: isDanger
+          isSafetyAlert
+              ? 'kitchen_guard_safety_popup_v2'
+              : 'kitchen_guard_status_popup_v2',
+          isSafetyAlert ? '안전 경고 팝업' : '기기 상태 팝업',
+          channelDescription: isSafetyAlert
               ? '과열, 자동 종료, 긴급 정지 알림'
               : '인덕션과 조리 상태 알림',
-          importance: isDanger ? Importance.max : Importance.defaultImportance,
-          priority: isDanger ? Priority.high : Priority.defaultPriority,
-          category: isDanger
+          importance: Importance.max,
+          priority: Priority.high,
+          visibility: NotificationVisibility.public,
+          enableLights: true,
+          ticker: notification.title,
+          styleInformation: BigTextStyleInformation(notification.message),
+          fullScreenIntent: isUrgent,
+          audioAttributesUsage: isUrgent
+              ? AudioAttributesUsage.alarm
+              : AudioAttributesUsage.notification,
+          category: isSafetyAlert
               ? AndroidNotificationCategory.alarm
               : AndroidNotificationCategory.status,
         ),
@@ -122,11 +134,11 @@ class LocalSystemNotificationService implements SystemNotificationService {
       payload: 'cooking-timer',
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
-          'kitchen_guard_timer',
-          '조리 타이머',
+          'kitchen_guard_timer_status_v2',
+          '조리 타이머 상태',
           channelDescription: '진행 중인 조리 타이머와 종료 알림',
-          importance: Importance.low,
-          priority: Priority.low,
+          importance: Importance.defaultImportance,
+          priority: Priority.defaultPriority,
           playSound: false,
           enableVibration: false,
           ongoing: true,
@@ -137,6 +149,8 @@ class LocalSystemNotificationService implements SystemNotificationService {
           usesChronometer: true,
           chronometerCountDown: true,
           timeoutAfter: remainingMilliseconds,
+          visibility: NotificationVisibility.public,
+          ticker: '조리 타이머 진행 중',
           category: AndroidNotificationCategory.stopwatch,
         ),
         iOS: const DarwinNotificationDetails(presentSound: false),
@@ -152,11 +166,16 @@ class LocalSystemNotificationService implements SystemNotificationService {
       scheduledDate: tz.TZDateTime.from(endsAt.toUtc(), tz.UTC),
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
-          'kitchen_guard_timer_finished',
-          '타이머 종료',
+          'kitchen_guard_timer_finished_popup_v2',
+          '타이머 종료 긴급 알림',
           channelDescription: '조리 타이머가 끝났을 때 표시되는 알림',
-          importance: Importance.high,
+          importance: Importance.max,
           priority: Priority.high,
+          visibility: NotificationVisibility.public,
+          enableLights: true,
+          ticker: '조리 타이머 종료',
+          fullScreenIntent: true,
+          audioAttributesUsage: AudioAttributesUsage.alarm,
           category: AndroidNotificationCategory.alarm,
         ),
         iOS: DarwinNotificationDetails(),
@@ -184,11 +203,16 @@ class LocalSystemNotificationService implements SystemNotificationService {
       payload: 'guard:${notification.id}',
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
-          'kitchen_guard_timer_finished',
-          '타이머 종료',
+          'kitchen_guard_timer_finished_popup_v2',
+          '타이머 종료 긴급 알림',
           channelDescription: '조리 타이머가 끝났을 때 표시되는 알림',
-          importance: Importance.high,
+          importance: Importance.max,
           priority: Priority.high,
+          visibility: NotificationVisibility.public,
+          enableLights: true,
+          ticker: '조리 타이머 종료',
+          fullScreenIntent: true,
+          audioAttributesUsage: AudioAttributesUsage.alarm,
           category: AndroidNotificationCategory.alarm,
         ),
         iOS: DarwinNotificationDetails(),

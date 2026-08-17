@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../app/theme/app_theme.dart';
+import '../../core/models/cooking_session.dart';
 import '../../core/models/device_snapshot.dart';
 import '../../core/models/safety_policy.dart';
 import '../../core/repositories/device_repository.dart';
@@ -53,6 +54,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _DashboardHeader(snapshot: snapshot),
                 const SizedBox(height: 22),
                 _SafetyHero(snapshot: snapshot),
+                const SizedBox(height: 14),
+                _CookingTimelineCard(
+                  snapshot: snapshot,
+                  latestSession: widget.repository.sessions.isEmpty
+                      ? null
+                      : widget.repository.sessions.first,
+                ),
                 const SizedBox(height: 14),
                 Row(
                   children: [
@@ -811,6 +819,182 @@ class _SafetyHero extends StatelessWidget {
   }
 }
 
+class _CookingTimelineCard extends StatelessWidget {
+  const _CookingTimelineCard({
+    required this.snapshot,
+    required this.latestSession,
+  });
+
+  final DeviceSnapshot snapshot;
+  final CookingSession? latestSession;
+
+  @override
+  Widget build(BuildContext context) {
+    final isCooking = snapshot.isCooking;
+    final startedAt = isCooking
+        ? snapshot.cookingStartedAt
+        : latestSession?.startedAt;
+    final endedAt = isCooking ? null : latestSession?.endedAt;
+    final hasRecord = startedAt != null;
+    final detail = isCooking && startedAt != null
+        ? '${_elapsedLabel(DateTime.now().difference(startedAt))} 동안 조리 중'
+        : latestSession != null
+        ? '${latestSession!.durationMinutes}분 조리 · ${latestSession!.wasStoppedSafely ? '정상 종료' : '안전 차단'}'
+        : '아직 조리 기록이 없습니다';
+
+    return _SurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: (isCooking ? AppColors.orange : AppColors.navy)
+                      .withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.schedule_rounded,
+                  color: isCooking ? AppColors.orange : AppColors.navy,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isCooking ? '현재 조리 시간' : '최근 조리 시간',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(detail, style: Theme.of(context).textTheme.bodySmall),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: (isCooking ? AppColors.orange : AppColors.green)
+                      .withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  isCooking
+                      ? '진행 중'
+                      : hasRecord
+                      ? '완료'
+                      : '대기',
+                  style: TextStyle(
+                    color: isCooking ? AppColors.orange : AppColors.green,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: _CookingTimePoint(
+                  key: const Key('cooking-start-time'),
+                  icon: Icons.play_circle_outline_rounded,
+                  label: '조리 시작',
+                  value: startedAt == null ? '--' : _dateTimeLabel(startedAt),
+                  color: AppColors.orange,
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: Icon(
+                  Icons.arrow_forward_rounded,
+                  color: AppColors.muted,
+                  size: 20,
+                ),
+              ),
+              Expanded(
+                child: _CookingTimePoint(
+                  key: const Key('cooking-end-time'),
+                  icon: Icons.stop_circle_outlined,
+                  label: '조리 종료',
+                  value: isCooking
+                      ? '진행 중'
+                      : endedAt == null
+                      ? '--'
+                      : _dateTimeLabel(endedAt),
+                  color: isCooking ? AppColors.orange : AppColors.green,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CookingTimePoint extends StatelessWidget {
+  const _CookingTimePoint({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: AppColors.canvas,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: color, size: 17),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: AppColors.muted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: const TextStyle(
+              color: AppColors.ink,
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SensorCard extends StatelessWidget {
   const _SensorCard({
     required this.icon,
@@ -1492,6 +1676,25 @@ String _timeAgo(DateTime time) {
   if (difference.inMinutes < 1) return '방금 업데이트';
   if (difference.inHours < 1) return '${difference.inMinutes}분 전 업데이트';
   return '${difference.inHours}시간 전 업데이트';
+}
+
+String _dateTimeLabel(DateTime time) {
+  final now = DateTime.now();
+  final sameDay =
+      now.year == time.year && now.month == time.month && now.day == time.day;
+  final hour = time.hour.toString().padLeft(2, '0');
+  final minute = time.minute.toString().padLeft(2, '0');
+  return sameDay
+      ? '오늘 $hour:$minute'
+      : '${time.month}/${time.day} $hour:$minute';
+}
+
+String _elapsedLabel(Duration duration) {
+  if (duration.inHours > 0) {
+    final minutes = duration.inMinutes.remainder(60);
+    return '${duration.inHours}시간 $minutes분';
+  }
+  return '${math.max(1, duration.inMinutes)}분';
 }
 
 String _remainingTimerLabel(Duration duration) {

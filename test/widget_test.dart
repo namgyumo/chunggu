@@ -64,6 +64,8 @@ void main() {
 
     expect(find.text('조리 및 센서 기록을 확인하세요'), findsOneWidget);
     expect(find.text('최근 조리'), findsOneWidget);
+    expect(find.text('시작'), findsWidgets);
+    expect(find.text('종료'), findsWidgets);
   });
 
   testWidgets('shows pending and applied power command states', (tester) async {

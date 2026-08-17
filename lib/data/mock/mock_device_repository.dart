@@ -104,6 +104,7 @@ class MockDeviceRepository extends DeviceRepository {
   late List<GuardNotification> _notifications;
   Timer? _ticker;
   int _commandToken = 0;
+  int _sessionSequence = 100;
   int _notificationSequence = 100;
   int _tickCount = 0;
   bool _temperatureWarningSent = false;
@@ -136,11 +137,15 @@ class MockDeviceRepository extends DeviceRepository {
     _setPending(enabled ? '전원 켜는 중' : '전원 끄는 중');
     await Future<void>.delayed(const Duration(milliseconds: 650));
     if (token != _commandToken) return;
+    final changedAt = DateTime.now();
+    if (!enabled && _snapshot.isCooking) {
+      _recordCookingSession(endedAt: changedAt, wasStoppedSafely: true);
+    }
     _snapshot = _snapshot.copyWith(
       isPoweredOn: enabled,
       isCooking: false,
       heatLevel: 0,
-      lastUpdated: DateTime.now(),
+      lastUpdated: changedAt,
       clearCookingStartedAt: true,
       clearTimer: true,
       commandState: CommandState.applied,
@@ -170,15 +175,22 @@ class MockDeviceRepository extends DeviceRepository {
     _setPending('조리 시작 중');
     await Future<void>.delayed(const Duration(milliseconds: 450));
     if (token != _commandToken) return;
+    final startedAt = DateTime.now();
     _snapshot = _snapshot.copyWith(
       isCooking: true,
       heatLevel: 1,
-      cookingStartedAt: DateTime.now(),
-      lastUpdated: DateTime.now(),
+      cookingStartedAt: startedAt,
+      lastUpdated: startedAt,
       commandState: CommandState.applied,
       commandMessage: '조리를 시작했어요',
     );
     _temperatureWarningSent = false;
+    _addNotification(
+      title: '조리를 시작했어요',
+      message: '${_clockLabel(startedAt)}에 가열을 시작했습니다.',
+      level: AlertLevel.info,
+      actionTaken: '조리 시작 확인',
+    );
     notifyListeners();
   }
 
@@ -192,19 +204,24 @@ class MockDeviceRepository extends DeviceRepository {
     _setPending('조리 종료 중');
     await Future<void>.delayed(const Duration(milliseconds: 450));
     if (token != _commandToken) return;
+    final endedAt = DateTime.now();
+    final startedAt = _snapshot.cookingStartedAt;
+    _recordCookingSession(endedAt: endedAt, wasStoppedSafely: true);
     _snapshot = _snapshot.copyWith(
       isCooking: false,
       heatLevel: 0,
       clearTimer: true,
       clearCookingStartedAt: true,
-      lastUpdated: DateTime.now(),
+      lastUpdated: endedAt,
       commandState: CommandState.applied,
       commandMessage: '조리가 종료됐어요',
     );
     unawaited(notificationService.cancelCookingTimer());
     _addNotification(
       title: '조리가 종료됐어요',
-      message: '인덕션 전원은 켜진 상태로 대기합니다.',
+      message: startedAt == null
+          ? '${_clockLabel(endedAt)}에 조리를 종료했습니다.'
+          : '${_clockLabel(startedAt)} 시작 · ${_clockLabel(endedAt)} 종료',
       level: AlertLevel.info,
       actionTaken: '가열 종료 확인',
     );
@@ -353,6 +370,10 @@ class MockDeviceRepository extends DeviceRepository {
   @override
   Future<void> emergencyStop() async {
     final token = ++_commandToken;
+    final stoppedAt = DateTime.now();
+    if (_snapshot.isCooking) {
+      _recordCookingSession(endedAt: stoppedAt, wasStoppedSafely: false);
+    }
     _snapshot = _snapshot.copyWith(
       isPoweredOn: false,
       isCooking: false,
@@ -522,6 +543,12 @@ class MockDeviceRepository extends DeviceRepository {
     }
 
     _commandToken++;
+    _recordCookingSession(
+      endedAt: now,
+      wasStoppedSafely:
+          reason == SafetyTripReason.timerExpired ||
+          reason == SafetyTripReason.maxCookingTime,
+    );
     _snapshot = _snapshot.copyWith(
       isPoweredOn: reason == SafetyTripReason.emergencyStop
           ? false
@@ -599,6 +626,35 @@ class MockDeviceRepository extends DeviceRepository {
     notifyListeners();
   }
 
+  void _recordCookingSession({
+    required DateTime endedAt,
+    required bool wasStoppedSafely,
+  }) {
+    final startedAt = _snapshot.cookingStartedAt;
+    if (startedAt == null || !endedAt.isAfter(startedAt)) return;
+
+    final durationMinutes = math.max(
+      1,
+      endedAt.difference(startedAt).inMinutes,
+    );
+    final maxTemperature = _snapshot.temperatureHistory.fold<double>(
+      _snapshot.currentTemperature,
+      (current, value) => math.max(current, value).toDouble(),
+    );
+    _sessions.insert(
+      0,
+      CookingSession(
+        id: 'runtime-session-${_sessionSequence++}',
+        startedAt: startedAt,
+        endedAt: endedAt,
+        durationMinutes: durationMinutes,
+        maxTemperature: maxTemperature,
+        averageHeatLevel: _snapshot.heatLevel.toDouble(),
+        wasStoppedSafely: wasStoppedSafely,
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _ticker?.cancel();
@@ -613,4 +669,10 @@ String _durationLabel(Duration duration) {
   return minutes == 0
       ? '${duration.inHours}시간'
       : '${duration.inHours}시간 $minutes분';
+}
+
+String _clockLabel(DateTime dateTime) {
+  final hour = dateTime.hour.toString().padLeft(2, '0');
+  final minute = dateTime.minute.toString().padLeft(2, '0');
+  return '$hour:$minute';
 }
