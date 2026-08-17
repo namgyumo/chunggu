@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitchen_guard/app/kitchen_guard_app.dart';
+import 'package:kitchen_guard/core/models/device_snapshot.dart';
+import 'package:kitchen_guard/core/services/home_widget_service.dart';
 import 'package:kitchen_guard/core/services/system_notification_service.dart';
+import 'package:kitchen_guard/data/mock/mock_device_repository.dart';
 
 void main() {
   testWidgets('requests notification permission when the app starts', (
@@ -22,10 +25,17 @@ void main() {
   });
 
   testWidgets('registers a device with a manually entered key', (tester) async {
+    var setupCompletionCount = 0;
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    await tester.pumpWidget(const KitchenGuardApp());
+    await tester.pumpWidget(
+      KitchenGuardApp(
+        onSetupCompleted: () async {
+          setupCompletionCount++;
+        },
+      ),
+    );
 
     expect(find.text('우리 집 주방을\n더 안전하게'), findsOneWidget);
     await tester.tap(find.byKey(const Key('start-device-setup-button')));
@@ -46,6 +56,55 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('현재 냄비 온도'), findsOneWidget);
+    expect(setupCompletionCount, 1);
+  });
+
+  testWidgets('syncs the current device state to the home widget', (
+    tester,
+  ) async {
+    final homeWidgetService = _RecordingHomeWidgetService();
+
+    await tester.pumpWidget(
+      KitchenGuardApp(homeWidgetService: homeWidgetService),
+    );
+    await tester.pump();
+
+    expect(homeWidgetService.snapshots, hasLength(1));
+    expect(
+      homeWidgetService.snapshots.single.connection,
+      DeviceConnection.online,
+    );
+    expect(homeWidgetService.snapshots.single.name, '우리 집 인덕션');
+  });
+
+  testWidgets('handles cooking controls sent from the large home widget', (
+    tester,
+  ) async {
+    final homeWidgetService = _RecordingHomeWidgetService();
+    final repository = MockDeviceRepository();
+
+    await tester.pumpWidget(
+      KitchenGuardApp(
+        repository: repository,
+        homeWidgetService: homeWidgetService,
+        initialSetupCompleted: true,
+      ),
+    );
+    await tester.pump();
+
+    expect(repository.snapshot.isCooking, isTrue);
+    final action = homeWidgetService.sendAction(HomeWidgetAction.toggleCooking);
+    await tester.pump();
+    expect(repository.snapshot.commandState, CommandState.pending);
+    await tester.pump(const Duration(milliseconds: 500));
+    await action;
+
+    expect(repository.snapshot.isPoweredOn, isTrue);
+    expect(repository.snapshot.isCooking, isFalse);
+    expect(repository.snapshot.commandMessage, '조리가 종료됐어요');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.dispose();
   });
 
   testWidgets('registers a device from its QR code', (tester) async {
@@ -83,7 +142,8 @@ void main() {
 
     await tester.pumpWidget(const KitchenGuardApp(initialSetupCompleted: true));
 
-    expect(find.text('키친가드'), findsOneWidget);
+    expect(find.bySemanticsLabel('헤스티아'), findsOneWidget);
+    expect(find.text('우리 집을 안전하게 지키는 인덕션 관리 앱'), findsOneWidget);
     expect(find.text('현재 냄비 온도'), findsOneWidget);
     expect(find.text('우리 집 인덕션'), findsOneWidget);
 
@@ -189,5 +249,29 @@ class _PermissionTestNotificationService extends NoopSystemNotificationService {
   Future<bool> openNotificationSettings() async {
     notificationSettingsRequests += 1;
     return true;
+  }
+}
+
+class _RecordingHomeWidgetService implements HomeWidgetService {
+  final List<DeviceSnapshot> snapshots = [];
+  HomeWidgetActionHandler? _actionHandler;
+
+  @override
+  Future<void> startListening(HomeWidgetActionHandler onAction) async {
+    _actionHandler = onAction;
+  }
+
+  @override
+  void stopListening() {
+    _actionHandler = null;
+  }
+
+  @override
+  Future<void> update(DeviceSnapshot snapshot) async {
+    snapshots.add(snapshot);
+  }
+
+  Future<void> sendAction(HomeWidgetAction action) async {
+    await _actionHandler?.call(action);
   }
 }

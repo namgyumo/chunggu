@@ -1,4 +1,4 @@
-# 키친가드 Flutter 앱
+# 헤스티아 Flutter 앱
 
 인덕션 상태와 화염·CO 센서를 모니터링하고 전원·화력·안전 기능을 제어하는 Flutter 앱입니다.
 전체 시스템 구성과 백엔드 설계는 [ARCHITECTURE.md](ARCHITECTURE.md)를 함께 참고하세요.
@@ -256,13 +256,13 @@ Android 13 이상에서는 앱 시작 직후 시스템 알림 권한을 요청�
 - iOS 16.1 이상에서는 잠금화면 Live Activity가 표시되며, Dynamic Island가 있는 iPhone에서는 컴팩트·확장·미니멀 형태로 남은 시간이 표시됩니다.
 - 대시보드의 `현재/최근 조리 시간` 카드와 이력 카드에서 조리 시작·종료 시각을 확인할 수 있습니다.
 
-에뮬레이터에서는 앱에서 타이머를 시작한 뒤 홈 버튼을 누르고 화면 위에서 아래로 내려 알림센터를 확인합니다. 알림이 보이지 않으면 Android의 `설정 > 알림 > 앱 알림 > kitchen_guard`에서 알림 허용 상태를 확인합니다.
+에뮬레이터에서는 앱에서 타이머를 시작한 뒤 홈 버튼을 누르고 화면 위에서 아래로 내려 알림센터를 확인합니다. 알림이 보이지 않으면 Android의 `설정 > 알림 > 앱 알림 > 헤스티아`에서 알림 허용 상태를 확인합니다.
 
 잠금화면 내용·팝업·소리·진동·상태표시줄 아이콘은 사용자가 Android 알림 채널 설정에서 언제든 변경할 수 있습니다.
 
 iOS Live Activity는 [`KitchenGuardLiveActivity`](ios/KitchenGuardLiveActivity) 확장 타깃에서 그리며, [`AppDelegate.swift`](ios/Runner/AppDelegate.swift)의 플랫폼 채널이 시작·연장·취소를 ActivityKit으로 전달합니다. 실제 iPhone에서 확인할 때는 다음 조건이 필요합니다.
 
-1. iOS 16.1 이상에서 앱의 `설정 > Kitchen Guard > 실시간 현황`을 허용합니다.
+1. iOS 16.1 이상에서 앱의 `설정 > 헤스티아 > 실시간 현황`을 허용합니다.
 2. 앱에서 조리 타이머를 시작한 뒤 홈 화면 또는 잠금화면으로 이동합니다.
 3. Dynamic Island 지원 iPhone에서는 상단 섬을 길게 눌러 확장 화면도 확인합니다.
 4. 타이머 연장·취소·조리 종료 시 Live Activity가 함께 갱신되거나 제거되는지 확인합니다.

@@ -664,7 +664,24 @@ class _DashboardHeader extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('키친가드', style: Theme.of(context).textTheme.headlineLarge),
+              SizedBox(
+                width: 210,
+                height: 76,
+                child: Image.asset(
+                  'assets/branding/hestia_banner.png',
+                  alignment: Alignment.centerLeft,
+                  fit: BoxFit.contain,
+                  semanticLabel: '헤스티아',
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '우리 집을 안전하게 지키는 인덕션 관리 앱',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: AppColors.muted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               const SizedBox(height: 5),
               Text(
                 snapshot.name,

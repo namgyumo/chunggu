@@ -54,7 +54,7 @@ struct KitchenGuardLiveActivityWidget: Widget {
 
         DynamicIslandExpandedRegion(.bottom) {
           HStack {
-            Text("Kitchen Guard")
+            Text("헤스티아")
               .font(.caption.weight(.semibold))
             Spacer()
             Text("종료 시 조리 자동 종료")

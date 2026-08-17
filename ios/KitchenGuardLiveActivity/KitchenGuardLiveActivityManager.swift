@@ -10,7 +10,7 @@ enum KitchenGuardLiveActivityManager {
     var errorDescription: String? {
       switch self {
       case .disabled:
-        return "설정에서 Kitchen Guard의 실시간 현황을 허용해 주세요."
+        return "설정에서 헤스티아의 실시간 현황을 허용해 주세요."
       case .invalidEndTime:
         return "타이머 종료 시각이 이미 지났습니다."
       }

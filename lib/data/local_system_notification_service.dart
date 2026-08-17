@@ -19,6 +19,9 @@ class LocalSystemNotificationService implements SystemNotificationService {
   static const _liveActivityChannel = MethodChannel(
     'com.kitchenguard.kitchen_guard/live_activity',
   );
+  static const _cookingTimerChannel = MethodChannel(
+    'com.kitchenguard.kitchen_guard/cooking_timer',
+  );
 
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
@@ -42,9 +45,6 @@ class LocalSystemNotificationService implements SystemNotificationService {
     );
     _initialized =
         await _plugin.initialize(settings: initializationSettings) ?? false;
-    if (_initialized) {
-      await cancelCookingTimer();
-    }
   }
 
   @override
@@ -145,36 +145,39 @@ class LocalSystemNotificationService implements SystemNotificationService {
         .inMilliseconds
         .clamp(1000, 2147483647);
 
-    await _plugin.show(
-      id: _timerNotificationId,
-      title: '조리 타이머 진행 중',
-      body: '남은 시간이 끝나면 조리를 자동으로 종료합니다.',
-      payload: 'cooking-timer',
-      notificationDetails: NotificationDetails(
-        android: AndroidNotificationDetails(
-          'kitchen_guard_timer_status_v3',
-          '조리 타이머 상태',
-          channelDescription: '진행 중인 조리 타이머와 종료 알림',
-          importance: Importance.defaultImportance,
-          priority: Priority.defaultPriority,
-          playSound: false,
-          enableVibration: false,
-          ongoing: true,
-          autoCancel: false,
-          onlyAlertOnce: true,
-          showWhen: true,
-          when: endsAt.millisecondsSinceEpoch,
-          usesChronometer: true,
-          chronometerCountDown: true,
-          timeoutAfter: remainingMilliseconds,
-          visibility: NotificationVisibility.public,
-          ticker: '조리 타이머 진행 중',
-          category: AndroidNotificationCategory.stopwatch,
+    final shownNatively = await _showAndroidCookingTimer(endsAt);
+    if (!shownNatively) {
+      await _plugin.show(
+        id: _timerNotificationId,
+        title: '조리 타이머 진행 중',
+        body: '남은 시간이 끝나면 조리를 자동으로 종료합니다.',
+        payload: 'cooking-timer',
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            'kitchen_guard_timer_status_v3',
+            '조리 타이머 상태',
+            channelDescription: '진행 중인 조리 타이머와 종료 알림',
+            importance: Importance.defaultImportance,
+            priority: Priority.defaultPriority,
+            playSound: false,
+            enableVibration: false,
+            ongoing: true,
+            autoCancel: false,
+            onlyAlertOnce: true,
+            showWhen: true,
+            when: endsAt.millisecondsSinceEpoch,
+            usesChronometer: true,
+            chronometerCountDown: true,
+            timeoutAfter: remainingMilliseconds,
+            visibility: NotificationVisibility.public,
+            ticker: '조리 타이머 진행 중',
+            category: AndroidNotificationCategory.stopwatch,
+          ),
+          iOS: const DarwinNotificationDetails(presentSound: false),
+          macOS: const DarwinNotificationDetails(presentSound: false),
         ),
-        iOS: const DarwinNotificationDetails(presentSound: false),
-        macOS: const DarwinNotificationDetails(presentSound: false),
-      ),
-    );
+      );
+    }
     await _showLiveActivity(endsAt);
 
     await _plugin.zonedSchedule(
@@ -209,6 +212,7 @@ class LocalSystemNotificationService implements SystemNotificationService {
   Future<void> cancelCookingTimer() async {
     if (!_initialized) return;
     await _cancelLiveActivity();
+    await _cancelAndroidCookingTimer();
     await _plugin.cancel(id: _timerNotificationId);
     await _plugin.cancel(id: _timerFinishedNotificationId);
   }
@@ -260,6 +264,29 @@ class LocalSystemNotificationService implements SystemNotificationService {
 
     try {
       await _liveActivityChannel.invokeMethod<void>('cancel');
+    } on Exception {
+      // The plugin cancellation below still removes the fallback notification.
+    }
+  }
+
+  Future<bool> _showAndroidCookingTimer(DateTime endsAt) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+
+    try {
+      await _cookingTimerChannel.invokeMethod<void>('show', {
+        'endsAt': endsAt.millisecondsSinceEpoch,
+      });
+      return true;
+    } on Exception {
+      return false;
+    }
+  }
+
+  Future<void> _cancelAndroidCookingTimer() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+
+    try {
+      await _cookingTimerChannel.invokeMethod<void>('cancel');
     } on Exception {
       // The plugin cancellation below still removes the fallback notification.
     }
