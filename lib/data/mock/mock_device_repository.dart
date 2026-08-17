@@ -6,9 +6,12 @@ import '../../core/models/device_snapshot.dart';
 import '../../core/models/guard_notification.dart';
 import '../../core/models/safety_policy.dart';
 import '../../core/repositories/device_repository.dart';
+import '../../core/services/system_notification_service.dart';
 
 class MockDeviceRepository extends DeviceRepository {
-  MockDeviceRepository() {
+  MockDeviceRepository({
+    this.notificationService = const NoopSystemNotificationService(),
+  }) {
     final now = DateTime.now();
     _snapshot = DeviceSnapshot(
       name: '우리 집 인덕션',
@@ -96,6 +99,7 @@ class MockDeviceRepository extends DeviceRepository {
   }
 
   late DeviceSnapshot _snapshot;
+  final SystemNotificationService notificationService;
   late final List<CookingSession> _sessions;
   late List<GuardNotification> _notifications;
   Timer? _ticker;
@@ -144,6 +148,7 @@ class MockDeviceRepository extends DeviceRepository {
     );
     _temperatureWarningSent = false;
     if (!enabled) {
+      unawaited(notificationService.cancelCookingTimer());
       _addNotification(
         title: '인덕션 전원이 꺼졌어요',
         message: '사용자 조작으로 기기 전원이 꺼졌습니다.',
@@ -196,6 +201,7 @@ class MockDeviceRepository extends DeviceRepository {
       commandState: CommandState.applied,
       commandMessage: '조리가 종료됐어요',
     );
+    unawaited(notificationService.cancelCookingTimer());
     _addNotification(
       title: '조리가 종료됐어요',
       message: '인덕션 전원은 켜진 상태로 대기합니다.',
@@ -296,12 +302,14 @@ class MockDeviceRepository extends DeviceRepository {
     await Future<void>.delayed(const Duration(milliseconds: 250));
     if (token != _commandToken) return;
 
+    final endsAt = DateTime.now().add(safeDuration);
     _snapshot = _snapshot.copyWith(
-      timerEndsAt: DateTime.now().add(safeDuration),
+      timerEndsAt: endsAt,
       lastUpdated: DateTime.now(),
       commandState: CommandState.applied,
       commandMessage: '타이머 ${_durationLabel(safeDuration)}가 시작됐어요',
     );
+    unawaited(notificationService.showCookingTimer(endsAt));
     notifyListeners();
   }
 
@@ -318,12 +326,14 @@ class MockDeviceRepository extends DeviceRepository {
       _snapshot.safetyPolicy.maxCookingDuration,
     );
     final requestedEnd = currentEnd.add(duration);
+    final endsAt = requestedEnd.isAfter(latestEnd) ? latestEnd : requestedEnd;
     _snapshot = _snapshot.copyWith(
-      timerEndsAt: requestedEnd.isAfter(latestEnd) ? latestEnd : requestedEnd,
+      timerEndsAt: endsAt,
       lastUpdated: DateTime.now(),
       commandState: CommandState.applied,
       commandMessage: '타이머가 ${_durationLabel(duration)} 연장됐어요',
     );
+    unawaited(notificationService.showCookingTimer(endsAt));
     notifyListeners();
   }
 
@@ -336,6 +346,7 @@ class MockDeviceRepository extends DeviceRepository {
       commandState: CommandState.applied,
       commandMessage: '타이머가 취소됐어요',
     );
+    unawaited(notificationService.cancelCookingTimer());
     notifyListeners();
   }
 
@@ -550,21 +561,34 @@ class MockDeviceRepository extends DeviceRepository {
     double? temperatureLimit,
     String? actionTaken,
   }) {
-    _notifications = [
-      GuardNotification(
-        id: 'runtime-alert-${_notificationSequence++}',
-        title: title,
-        message: message,
-        level: level,
-        createdAt: DateTime.now(),
-        isRead: false,
-        type: type,
-        measuredTemperature: measuredTemperature,
-        temperatureLimit: temperatureLimit,
-        actionTaken: actionTaken,
-      ),
-      ..._notifications,
-    ];
+    final notification = GuardNotification(
+      id: 'runtime-alert-${_notificationSequence++}',
+      title: title,
+      message: message,
+      level: level,
+      createdAt: DateTime.now(),
+      isRead: false,
+      type: type,
+      measuredTemperature: measuredTemperature,
+      temperatureLimit: temperatureLimit,
+      actionTaken: actionTaken,
+    );
+    _notifications = [notification, ..._notifications];
+
+    if (type == GuardNotificationType.timerFinished) {
+      unawaited(notificationService.finishCookingTimer(notification));
+      return;
+    }
+    if (type == GuardNotificationType.automaticShutdown ||
+        type == GuardNotificationType.emergencyStop) {
+      unawaited(notificationService.cancelCookingTimer());
+    }
+    final alertsEnabled = level == AlertLevel.info
+        ? _statusAlertsEnabled
+        : _dangerAlertsEnabled;
+    if (alertsEnabled) {
+      unawaited(notificationService.showGuardNotification(notification));
+    }
   }
 
   void _setPending(String message) {

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitchen_guard/core/models/device_snapshot.dart';
 import 'package:kitchen_guard/core/models/guard_notification.dart';
+import 'package:kitchen_guard/core/services/system_notification_service.dart';
 import 'package:kitchen_guard/data/mock/mock_device_repository.dart';
 
 void main() {
@@ -63,4 +64,50 @@ void main() {
 
     expect(repository.notifications.first.isRead, isTrue);
   });
+
+  test('timer state is synchronized with system notifications', () async {
+    final notificationService = _RecordingNotificationService();
+    final repository = MockDeviceRepository(
+      notificationService: notificationService,
+    );
+    addTearDown(repository.dispose);
+
+    await repository.startCookingTimer(const Duration(minutes: 3));
+
+    expect(notificationService.timerEndsAt, repository.snapshot.timerEndsAt);
+
+    await repository.cancelCookingTimer();
+
+    expect(notificationService.cancelCount, 1);
+  });
+}
+
+class _RecordingNotificationService implements SystemNotificationService {
+  DateTime? timerEndsAt;
+  int cancelCount = 0;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<bool> requestPermission() async => true;
+
+  @override
+  void setAppInForeground(bool isInForeground) {}
+
+  @override
+  Future<void> showGuardNotification(GuardNotification notification) async {}
+
+  @override
+  Future<void> showCookingTimer(DateTime endsAt) async {
+    timerEndsAt = endsAt;
+  }
+
+  @override
+  Future<void> cancelCookingTimer() async {
+    cancelCount++;
+  }
+
+  @override
+  Future<void> finishCookingTimer(GuardNotification notification) async {}
 }
