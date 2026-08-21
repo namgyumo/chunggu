@@ -51,10 +51,7 @@ class DeviceSnapshot {
   final String commandMessage;
 
   bool get isSafe {
-    final temperatureSafe =
-        !safetyPolicy.temperatureProtectionEnabled ||
-        currentTemperature < safetyPolicy.temperatureLimitCelsius;
-    return !flameDetected && coPpm < 30 && temperatureSafe;
+    return !flameDetected && coPpm < 100 && currentTemperature <= 100;
   }
 
   bool get isTimerActive =>

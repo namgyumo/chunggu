@@ -4,6 +4,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var liveActivityChannel: FlutterMethodChannel?
+  private var notificationSettingsChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -20,6 +21,29 @@ import UIKit
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     liveActivityChannel = channel
+
+    let settingsChannel = FlutterMethodChannel(
+      name: "com.kitchenguard.kitchen_guard/notification_settings",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    notificationSettingsChannel = settingsChannel
+    settingsChannel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "openNotificationSettings":
+        guard let url = URL(string: UIApplication.openSettingsURLString) else {
+          result(false)
+          return
+        }
+        DispatchQueue.main.async {
+          UIApplication.shared.open(url, options: [:]) { success in
+            result(success)
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
     channel.setMethodCallHandler { call, result in
       guard #available(iOS 16.1, *) else {
         result(FlutterError(

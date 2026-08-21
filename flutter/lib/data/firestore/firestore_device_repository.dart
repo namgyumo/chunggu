@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 
 import '../../core/models/cooking_session.dart';
 import '../../core/models/device_snapshot.dart';
 import '../../core/models/guard_notification.dart';
 import '../../core/models/safety_policy.dart';
 import '../../core/repositories/device_repository.dart';
+import '../../core/services/system_notification_service.dart';
 
 /// Firestore 기반 [DeviceRepository] 구현체.
 ///
@@ -22,6 +24,7 @@ import '../../core/repositories/device_repository.dart';
 class FirestoreDeviceRepository extends DeviceRepository {
   FirestoreDeviceRepository({
     this.deviceId = 'induction-01',
+    this.notificationService = const NoopSystemNotificationService(),
     FirebaseFirestore? firestore,
   }) : _db = firestore ?? FirebaseFirestore.instance {
     _snapshot = DeviceSnapshot(
@@ -67,10 +70,21 @@ class FirestoreDeviceRepository extends DeviceRepository {
         .limit(50)
         .snapshots()
         .listen(_onNotificationsUpdate);
+
+    // 위험(danger) 알림은 앱이 꺼져있어도 라즈베리파이가 FCM 푸시로 보내준다
+    // (firestore_sync.py 참고) - 그러려면 이 기기의 FCM 토큰을 라즈베리파이가
+    // 찾을 수 있게 미리 등록해둬야 한다.
+    unawaited(_registerFcmToken());
+    _fcmTokenRefreshSub = FirebaseMessaging.instance.onTokenRefresh.listen(
+      _saveFcmToken,
+    );
   }
 
   final String deviceId;
+  final SystemNotificationService notificationService;
   final FirebaseFirestore _db;
+  bool _notificationsFirstSnapshot = true;
+  final Set<String> _seenNotificationIds = {};
 
   late final StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>
   _inductionSub;
@@ -80,6 +94,7 @@ class FirestoreDeviceRepository extends DeviceRepository {
   _sessionsSub;
   late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>>
   _notificationsSub;
+  late final StreamSubscription<String> _fcmTokenRefreshSub;
   late final Timer _heartbeatTimer;
 
   late DeviceSnapshot _snapshot;
@@ -158,14 +173,18 @@ class FirestoreDeviceRepository extends DeviceRepository {
           ? _snapshot.temperatureHistory
           : history,
       flameDetected: latest['flame'] as bool? ?? _snapshot.flameDetected,
-      coPpm: _parseCo(latest['co']),
+      coPpm: _parseCo(latest),
     );
     notifyListeners();
   }
 
-  int _parseCo(dynamic co) {
-    if (co is num) return co.toInt();
-    if (co is bool) return co ? 60 : 0;
+  int _parseCo(Map<String, dynamic> latest) {
+    // coPpm 은 실제 ppm 수치(라즈베리파이가 MQ-7 캘리브레이션 후 계산한 값).
+    // 캘리브레이션 전이라 coPpm 이 없을 때만 감지 여부(co)로 대략 추정한다.
+    final ppm = latest['coPpm'] as num?;
+    if (ppm != null) return ppm.toInt();
+    final detected = latest['co'] as bool?;
+    if (detected != null) return detected ? 60 : 0;
     return _snapshot.coPpm;
   }
 
@@ -202,6 +221,29 @@ class FirestoreDeviceRepository extends DeviceRepository {
         type: _parseNotificationType(data['type'] as String?),
       );
     }).toList(growable: false);
+
+    // 첫 스냅샷(과거 이력)은 알림을 울리지 않고, 그 이후 새로 추가된
+    // 문서만 시스템 알림으로 띄운다 - 라즈베리파이의 FCM 푸시는 앱이
+    // 완전히 종료됐을 때를 위한 것이고, 이건 앱이 실행 중일 때(포그라운드/
+    // 백그라운드) 시뮬레이터에서도 동작하는 로컬 알림 경로다.
+    if (_notificationsFirstSnapshot) {
+      _seenNotificationIds.addAll(_notifications.map((n) => n.id));
+      _notificationsFirstSnapshot = false;
+    } else {
+      for (final notification in _notifications) {
+        if (_seenNotificationIds.contains(notification.id)) continue;
+        _seenNotificationIds.add(notification.id);
+        final alertsEnabled = notification.level == AlertLevel.info
+            ? _statusAlertsEnabled
+            : _dangerAlertsEnabled;
+        if (!alertsEnabled) continue;
+        if (notification.type == GuardNotificationType.timerFinished) {
+          unawaited(notificationService.finishCookingTimer(notification));
+        } else {
+          unawaited(notificationService.showGuardNotification(notification));
+        }
+      }
+    }
     notifyListeners();
   }
 
@@ -246,16 +288,38 @@ class FirestoreDeviceRepository extends DeviceRepository {
     }, SetOptions(merge: true));
   }
 
+  Future<void> _registerFcmToken() async {
+    // iOS는 권한을 받아야 토큰이 유효하게 발급된다. Android는 별다른
+    // 권한 없이도 되지만 호출해도 무해하다.
+    try {
+      await FirebaseMessaging.instance.requestPermission();
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token != null) await _saveFcmToken(token);
+    } catch (_) {
+      // 시뮬레이터(APNs 없음)나 권한 거부 등으로 토큰 발급이 실패할 수 있다 -
+      // 이 경우 FCM 푸시만 못 받을 뿐, 앱 내 로컬 알림 경로는 영향 없다.
+    }
+  }
+
+  Future<void> _saveFcmToken(String token) {
+    return _inductionRef.collection('deviceTokens').doc(token).set({
+      'token': token,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
   /// 조리 세션 종료를 `cooking_sessions` 컬렉션에 기록한다. 세션 도중의
   /// 최고온도/평균화력 이력은 클라이언트가 따로 안 갖고 있어서, 종료 시점의
   /// 스냅샷 값으로 최선의 근사치를 기록한다 (정확한 값이 필요하면 추후
   /// 라즈베리파이 쪽에서 세션 동안의 실측 이력을 직접 써주는 방식으로 개선).
-  Future<void> _recordCookingSession({
+  /// 새로 만든 세션 문서의 ID를 반환한다 - 같이 남기는 알림의 sessionId로
+  /// 이어붙여서, 알림이 어떤 조리 세션 중에 발생했는지 연결할 수 있게 한다.
+  Future<String> _recordCookingSession({
     required DateTime endedAt,
     required String status,
-  }) {
+  }) async {
     final startedAt = _snapshot.cookingStartedAt ?? endedAt;
-    return _db.collection('cooking_sessions').add({
+    final doc = await _db.collection('cooking_sessions').add({
       'deviceId': deviceId,
       'startedAt': Timestamp.fromDate(startedAt),
       'endedAt': Timestamp.fromDate(endedAt),
@@ -263,6 +327,7 @@ class FirestoreDeviceRepository extends DeviceRepository {
       'averageHeatLevel': _snapshot.heatLevel.toDouble(),
       'status': status,
     });
+    return doc.id;
   }
 
   Future<void> _merge(Map<String, dynamic> data) {
@@ -389,8 +454,12 @@ class FirestoreDeviceRepository extends DeviceRepository {
 
   @override
   Future<void> emergencyStop() async {
+    String? sessionId;
     if (_snapshot.isCooking) {
-      await _recordCookingSession(endedAt: DateTime.now(), status: 'overheat');
+      sessionId = await _recordCookingSession(
+        endedAt: DateTime.now(),
+        status: 'overheat',
+      );
     }
     await _merge({
       'powerOn': false,
@@ -407,7 +476,7 @@ class FirestoreDeviceRepository extends DeviceRepository {
       'body': '사용자 요청으로 인덕션 전원을 즉시 차단했습니다.',
       'isRead': false,
       'isDeleted': false,
-      'sessionId': null,
+      'sessionId': sessionId,
       'createdAt': FieldValue.serverTimestamp(),
     });
   }
@@ -451,6 +520,7 @@ class FirestoreDeviceRepository extends DeviceRepository {
     _readingsSub.cancel();
     _sessionsSub.cancel();
     _notificationsSub.cancel();
+    _fcmTokenRefreshSub.cancel();
     super.dispose();
   }
 }

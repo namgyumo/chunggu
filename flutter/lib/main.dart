@@ -17,6 +17,9 @@ Future<void> main() async {
   runApp(KitchenGuardApp(
     notificationService: notificationService,
     repositoryBuilder: (deviceId, notificationService) =>
-        FirestoreDeviceRepository(deviceId: deviceId),
+        FirestoreDeviceRepository(
+          deviceId: deviceId,
+          notificationService: notificationService,
+        ),
   ));
 }

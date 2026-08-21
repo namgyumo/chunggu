@@ -7,7 +7,7 @@
 실제 로직은 각 모듈에 있다:
   sensors.py        MCP3008로 화염/연기/온도 아날로그 읽기
   mqtt_bridge.py     ESP32와의 MQTT 통신 (브로커는 이 라즈베리파이 자신)
-  firestore_sync.py  Firestore 기록/구독, 안전 워치독(하트비트/타이머)
+  firestore_sync.py  Firestore 기록/구독, 안전 워치독(하트비트/타이머/온도)
 
 사전 준비:
   sudo apt install libgpiod2 mosquitto mosquitto-clients -y
@@ -29,6 +29,7 @@ import firestore_sync
 DEVICE_ID = "induction-01"
 
 running = True
+_last_temp_c = None  # sensor_reader_thread 가 갱신, temperature_watchdog_thread 가 읽음
 
 
 def is_running():
@@ -59,11 +60,12 @@ def shutdown_induction():
     mqtt_bridge.publish_cmd(DEVICE_ID, False, 0)
 
 
-def sensor_reader_thread():
-    last_firestore_write = 0.0
-    last_written_flame = None
-    last_written_smoke = None
+def get_last_temp():
+    return _last_temp_c
 
+
+def sensor_reader_thread():
+    global _last_temp_c
     while running:
         try:
             flame_detected, flame_percent, flame_voltage = sensors.read_flame()
@@ -86,6 +88,7 @@ def sensor_reader_thread():
         temp_c = None
         try:
             temp_c, raw, voltage = sensors.read_temperature()
+            _last_temp_c = temp_c
             temp_str = f"{temp_c:.2f}°C (ADC={raw}, {voltage:.3f}V)"
         except Exception as e:
             temp_str = f"읽기 실패: {e}"
@@ -97,24 +100,11 @@ def sensor_reader_thread():
 
         esp_power, _esp_heat, esp_online = mqtt_bridge.get_state()
 
-        # 화염/연기 감지 여부가 실제로 바뀌면(예: 정상 -> 감지됨) 안전 문제라
-        # 주기와 무관하게 즉시 기록한다. 안 바뀌면 평소처럼 주기적으로만 쓴다.
-        safety_state_changed = (
-            flame_detected != last_written_flame or smoke_detected != last_written_smoke
-        )
-        if (
-            not safety_state_changed
-            and time.time() - last_firestore_write < firestore_sync.SENSOR_WRITE_INTERVAL
-        ):
-            time.sleep(3.0)
-            continue
-        last_firestore_write = time.time()
-        last_written_flame = flame_detected
-        last_written_smoke = smoke_detected
-
-        firestore_sync.write_sensor_snapshot(
-            flame_detected, smoke_detected, smoke_ppm, temp_c, esp_power, esp_online
-        )
+        # 전원이 꺼져있으면 기록할 필요가 없다 - 쓰기 횟수만 아낀다.
+        if esp_power:
+            firestore_sync.write_sensor_snapshot(
+                flame_detected, smoke_detected, smoke_ppm, temp_c, esp_power, esp_online
+            )
 
         time.sleep(3.0)
 
@@ -131,6 +121,7 @@ def main():
     print("명령어: 숫자(0~9) -> ESP32로 화력 전송 / p -> 전원 토글 / q -> 종료", flush=True)
 
     firestore_sync.start_cloud_listener(get_esp_state_pair, on_remote_command)
+    firestore_sync.start_danger_push_listener()
     threading.Thread(target=sensor_reader_thread, daemon=True).start()
     threading.Thread(
         target=firestore_sync.heartbeat_watchdog_thread,
@@ -140,6 +131,11 @@ def main():
     threading.Thread(
         target=firestore_sync.timer_watchdog_thread,
         args=(get_esp_power, shutdown_induction, is_running),
+        daemon=True,
+    ).start()
+    threading.Thread(
+        target=firestore_sync.temperature_watchdog_thread,
+        args=(get_last_temp, get_esp_power, shutdown_induction, is_running),
         daemon=True,
     ).start()
 

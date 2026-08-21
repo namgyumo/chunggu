@@ -720,7 +720,7 @@ class _SafetyHero extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        color: safe ? AppColors.navy : AppColors.red,
+        color: safe ? AppColors.green : AppColors.red,
         borderRadius: BorderRadius.circular(26),
         boxShadow: [
           BoxShadow(

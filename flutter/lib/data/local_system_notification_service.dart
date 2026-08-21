@@ -83,7 +83,11 @@ class LocalSystemNotificationService implements SystemNotificationService {
 
   @override
   Future<bool> openNotificationSettings() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return false;
+    }
     try {
       return await _notificationSettingsChannel.invokeMethod<bool>(
             'openNotificationSettings',

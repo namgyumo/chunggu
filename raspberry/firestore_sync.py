@@ -11,7 +11,11 @@ Firestore 연동 - 센서값/상태 기록, 원격 명령 구독, 안전 워치�
     (combine.py 가 이 콜백에서 mqtt_bridge.publish_cmd 를 호출해 ESP32에
     전달한다 - 목표 상태를 그대로 보냄, 토글 아님).
   - 앱이 강제종료되면 멈추는 appHeartbeat, 앱이 설정한 자동 종료 타이머
-    (timerEndsAt) 을 감시해서, 앱이 꺼져있어도 안전하게 자동 종료한다.
+    (timerEndsAt), 온도 자동 차단 설정(threshold)을 감시해서, 앱이
+    꺼져있어도 안전하게 자동 종료한다.
+  - notifications 컬렉션에 severity: danger 인 알림이 새로 생기면(이 라즈
+    베리파이가 직접 쓴 것이든, 앱이 쓴 긴급정지 알림이든) FCM 푸시로 알린다
+    - 앱이 완전히 꺼져있어도 위험 상황은 알 수 있어야 하기 때문이다.
 
 이 모듈은 mqtt_bridge 를 직접 모른다 - ESP32에 명령을 보내야 할 때는
 호출자가 넘겨준 콜백(publish_cmd_fn)을 통해서만 한다.
@@ -23,17 +27,12 @@ import threading
 import time
 
 import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import credentials, firestore, messaging
 
 # 앱이 살아있는 동안 5초 주기로 보내는 appHeartbeat가 이 시간 이상 끊기면
 # (강제종료, 크래시, 와이파이 단절 등) 인덕션이 켜진 채로 방치되지 않도록
 # 자동으로 전원을 끈다.
 HEARTBEAT_TIMEOUT_SECONDS = 15.0
-
-# 앱의 온도 그래프는 "최근 40분"에 24개 점만 보여주므로(40분/24 ≈ 100초),
-# 3초마다 쓸 필요가 전혀 없다. 화염/연기 감지가 실제로 바뀔 때는 이 간격과
-# 무관하게 즉시 쓴다(안전 우선) - sensor_reader_thread 쪽에서 처리.
-SENSOR_WRITE_INTERVAL = 100.0
 
 _device_id = None
 _db = None
@@ -45,6 +44,11 @@ _timer_ends_at = None             # datetime (aware) 또는 None
 _last_seen_cloud_power = None     # on_remote_command 콜백이 마지막으로 처리한 값
 _last_seen_cloud_heat = None
 
+# 앱의 "온도 자동 차단" 설정 - 기본값은 앱(SafetyPolicy)의 기본값과 동일하게
+# 맞춰둔다 (제한 200°C, 보호 켜짐).
+_temperature_limit = 200.0
+_temperature_protection_enabled = True
+
 
 def init(device_id, key_path=None):
     global _device_id, _db, _induction_ref
@@ -55,6 +59,65 @@ def init(device_id, key_path=None):
     firebase_admin.initialize_app(cred)
     _db = firestore.client()
     _induction_ref = _db.collection("inductions").document(device_id)
+
+
+def _send_danger_push(title, body):
+    """등록된 모든 기기(앱을 설치한 폰들)에 FCM 푸시를 보낸다."""
+    try:
+        tokens = [d.id for d in _induction_ref.collection("deviceTokens").stream()]
+    except Exception as e:
+        print(f"\n[FCM] 기기 토큰 조회 실패: {e}\n> ", end="", flush=True)
+        return
+
+    if not tokens:
+        return
+
+    for token in tokens:
+        try:
+            messaging.send(
+                messaging.Message(
+                    notification=messaging.Notification(title=title, body=body),
+                    token=token,
+                )
+            )
+        except Exception as e:
+            print(f"\n[FCM] 푸시 전송 실패: {e}\n> ", end="", flush=True)
+
+
+def start_danger_push_listener():
+    """
+    notifications 컬렉션에서 이 기기의 severity: danger 알림을 구독하다가,
+    새로 생기는 즉시 FCM 푸시를 보낸다. 시작 시점에 이미 있던(과거) 알림은
+    푸시하지 않는다 - 재시작할 때마다 예전 알림을 다시 보내면 안 되니까.
+    """
+    seen_ids = set()
+    state = {"first_call": True}
+
+    def on_notifications_snapshot(query_snapshot, changes, read_time):
+        if state["first_call"]:
+            for doc in query_snapshot:
+                seen_ids.add(doc.id)
+            state["first_call"] = False
+            return
+
+        for doc in query_snapshot:
+            if doc.id in seen_ids:
+                continue
+            seen_ids.add(doc.id)
+            data = doc.to_dict() or {}
+            title = data.get("title", "위험 상황이 감지됐어요")
+            body = data.get("body", "")
+            print(f"\n[FCM] 위험 알림 푸시 발송: {title}\n> ", end="", flush=True)
+            _send_danger_push(title, body)
+
+    query = (
+        _db.collection("notifications")
+        .where(filter=firestore.FieldFilter("deviceId", "==", _device_id))
+        .where(filter=firestore.FieldFilter("severity", "==", "danger"))
+        .order_by("createdAt", direction=firestore.Query.DESCENDING)
+        .limit(20)
+    )
+    query.on_snapshot(on_notifications_snapshot)
 
 
 def get_local_ip():
@@ -136,6 +199,36 @@ def write_manual_command(data):
     _induction_ref.set({**data, "updatedAt": firestore.SERVER_TIMESTAMP}, merge=True)
 
 
+def _record_cooking_session(status, max_temp=None):
+    """
+    라즈베리파이가 스스로(하트비트/타이머/온도 워치독) 인덕션을 끌 때도
+    앱에서 "조리 종료"를 눌렀을 때와 동일하게 cooking_sessions에 기록한다.
+    이게 없으면 라즈베리파이가 자동으로 끈 경우 이력 화면에서 빠진다.
+
+    cookingStartedAt 이 없으면(=조리 중이 아니었으면) 기록할 게 없으니 넘어간다.
+    새로 만든 세션 문서의 ID를 반환한다(실패/건너뜀이면 None) - 같이 남기는
+    알림의 sessionId로 이어붙여서 어떤 조리 세션 중에 발생했는지 연결한다.
+    """
+    try:
+        doc = _induction_ref.get()
+        data = doc.to_dict() or {}
+        started_at = data.get("cookingStartedAt")
+        if started_at is None:
+            return None
+        _update_time, session_ref = _db.collection("cooking_sessions").add({
+            "deviceId": _device_id,
+            "startedAt": started_at,
+            "endedAt": firestore.SERVER_TIMESTAMP,
+            "maxPotTemp": max_temp if max_temp is not None else data.get("currentPotTemp", 0),
+            "averageHeatLevel": float(data.get("heatLevel", 0)),
+            "status": status,
+        })
+        return session_ref.id
+    except Exception as e:
+        print(f"\n[Firebase] 조리 이력 기록 실패: {e}\n> ", end="", flush=True)
+        return None
+
+
 def start_cloud_listener(get_esp_state, on_remote_command):
     """
     Firestore inductions 문서를 구독한다. get_esp_state() 는 (power, heat)
@@ -151,6 +244,7 @@ def start_cloud_listener(get_esp_state, on_remote_command):
     def on_snapshot(doc_snapshot, changes, read_time):
         global _last_heartbeat_seen, _timer_ends_at
         global _last_seen_cloud_power, _last_seen_cloud_heat
+        global _temperature_limit, _temperature_protection_enabled
 
         for doc in doc_snapshot:
             data = doc.to_dict() or {}
@@ -165,6 +259,10 @@ def start_cloud_listener(get_esp_state, on_remote_command):
 
             with _lock:
                 _timer_ends_at = data.get("timerEndsAt")
+                if data.get("threshold") is not None:
+                    _temperature_limit = float(data["threshold"])
+                if data.get("temperatureProtectionEnabled") is not None:
+                    _temperature_protection_enabled = bool(data["temperatureProtectionEnabled"])
 
             with _lock:
                 prev_power = _last_seen_cloud_power
@@ -218,9 +316,10 @@ def heartbeat_watchdog_thread(get_power, shutdown, is_running):
                     end="", flush=True,
                 )
                 shutdown()
+                _record_cooking_session("automaticShutdown")
                 try:
                     _induction_ref.set(
-                        {"powerOn": False, "heatLevel": 0, "updatedAt": firestore.SERVER_TIMESTAMP},
+                        {"powerOn": False, "isCooking": False, "heatLevel": 0, "updatedAt": firestore.SERVER_TIMESTAMP},
                         merge=True,
                     )
                 except Exception as e:
@@ -251,6 +350,7 @@ def timer_watchdog_thread(get_power, shutdown, is_running):
                     end="", flush=True,
                 )
                 shutdown()
+                session_id = _record_cooking_session("completed")
                 with _lock:
                     _timer_ends_at = None
                 try:
@@ -273,10 +373,61 @@ def timer_watchdog_thread(get_power, shutdown, is_running):
                         "body": "설정한 시간이 끝나 가열을 멈추고 대기 상태로 전환했습니다.",
                         "isRead": False,
                         "isDeleted": False,
-                        "sessionId": None,
+                        "sessionId": session_id,
                         "createdAt": firestore.SERVER_TIMESTAMP,
                     })
                 except Exception as e:
                     print(f"\n[Firebase] 타이머 종료 상태 기록 실패: {e}\n> ", end="", flush=True)
+
+        time.sleep(1.0)
+
+
+def temperature_watchdog_thread(get_temperature, get_power, shutdown, is_running):
+    """
+    앱의 "온도 자동 차단" 설정(threshold / temperatureProtectionEnabled)이
+    켜져있고 현재 온도가 그 제한을 넘으면, 앱과 무관하게 라즈베리파이가
+    스스로 감지해서 인덕션을 끈다. get_temperature() 는 combine.py 가 방금
+    읽은 최신 온도(섭씨, 없으면 None)를 반환하는 콜백이다.
+    """
+    while is_running():
+        with _lock:
+            limit = _temperature_limit
+            enabled = _temperature_protection_enabled
+
+        if enabled and get_power():
+            temperature = get_temperature()
+            if temperature is not None and temperature >= limit:
+                print(
+                    f"\n[온도 워치독] 현재 온도({temperature:.1f}°C)가 제한({limit:.0f}°C)을 "
+                    f"넘어 인덕션을 자동으로 끕니다.\n> ",
+                    end="", flush=True,
+                )
+                shutdown()
+                session_id = _record_cooking_session("overheat", max_temp=temperature)
+                try:
+                    _induction_ref.set(
+                        {
+                            "powerOn": False,
+                            "isCooking": False,
+                            "heatLevel": 0,
+                            "timerEndsAt": firestore.DELETE_FIELD,
+                            "cookingStartedAt": firestore.DELETE_FIELD,
+                            "updatedAt": firestore.SERVER_TIMESTAMP,
+                        },
+                        merge=True,
+                    )
+                    _db.collection("notifications").add({
+                        "deviceId": _device_id,
+                        "type": "overheat",
+                        "severity": "danger",
+                        "title": "제한 온도를 넘어 조리를 종료했어요",
+                        "body": f"현재 {temperature:.0f}°C · 설정 {limit:.0f}°C",
+                        "isRead": False,
+                        "isDeleted": False,
+                        "sessionId": session_id,
+                        "createdAt": firestore.SERVER_TIMESTAMP,
+                    })
+                except Exception as e:
+                    print(f"\n[Firebase] 과열 종료 상태 기록 실패: {e}\n> ", end="", flush=True)
 
         time.sleep(1.0)
