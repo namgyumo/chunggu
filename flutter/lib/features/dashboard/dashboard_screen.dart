@@ -664,7 +664,16 @@ class _DashboardHeader extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('키친가드', style: Theme.of(context).textTheme.headlineLarge),
+              SizedBox(
+                width: 245,
+                height: 82,
+                child: Image.asset(
+                  'assets/branding/hestia_banner.png',
+                  alignment: Alignment.centerLeft,
+                  fit: BoxFit.contain,
+                  semanticLabel: '헤스티아 · 우리 집을 안전하게 지키는 인덕션 관리 앱',
+                ),
+              ),
               const SizedBox(height: 5),
               Text(
                 snapshot.name,
@@ -1174,6 +1183,47 @@ class _SafetyAutomationCard extends StatelessWidget {
               fontWeight: remaining <= 0 ? FontWeight.w700 : FontWeight.w500,
             ),
           ),
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.red.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.red.withValues(alpha: 0.16)),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.gpp_good_rounded, color: AppColors.red, size: 20),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '복합 화재 강제 차단 · 항상 켜짐',
+                        style: TextStyle(
+                          color: AppColors.ink,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        '250°C 이상 + CO 500ppm 이상 + 화염이 동시에 감지되면 전원을 즉시 차단합니다.',
+                        style: TextStyle(
+                          color: AppColors.muted,
+                          fontSize: 11,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -1618,20 +1668,26 @@ class _TemperatureChartPainter extends CustomPainter {
       ..strokeWidth = 1;
     final labelStyle = const TextStyle(color: AppColors.muted, fontSize: 10);
 
-    for (var gridValue = minValue; gridValue <= maxValue + 0.001; gridValue += gridStep) {
+    for (
+      var gridValue = minValue;
+      gridValue <= maxValue + 0.001;
+      gridValue += gridStep
+    ) {
       final y = yFor(gridValue);
-      canvas.drawLine(
-        Offset(chartLeft, y),
-        Offset(size.width, y),
-        gridPaint,
-      );
+      canvas.drawLine(Offset(chartLeft, y), Offset(size.width, y), gridPaint);
       final textPainter = TextPainter(
         text: TextSpan(text: '${gridValue.round()}°', style: labelStyle),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: chartLeft);
       textPainter.paint(
         canvas,
-        Offset(0, (y - textPainter.height / 2).clamp(0, size.height - textPainter.height)),
+        Offset(
+          0,
+          (y - textPainter.height / 2).clamp(
+            0,
+            size.height - textPainter.height,
+          ),
+        ),
       );
     }
 

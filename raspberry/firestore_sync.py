@@ -328,10 +328,11 @@ def heartbeat_watchdog_thread(get_power, shutdown, is_running):
         time.sleep(2.0)
 
 
-def timer_watchdog_thread(get_power, shutdown, is_running):
+def timer_watchdog_thread(get_power, on_timer_finished, is_running):
     """
     앱에서 설정한 자동 종료 타이머(timerEndsAt)가 끝나면, 앱이 꺼져있거나
-    강제종료된 상태라도 라즈베리파이가 스스로 감지해서 인덕션을 끈다.
+    강제종료된 상태라도 라즈베리파이가 스스로 감지해서 전원은 유지한 채
+    가열을 멈추고 대기 상태로 전환한다.
     """
     global _timer_ends_at
     while is_running():
@@ -346,17 +347,17 @@ def timer_watchdog_thread(get_power, shutdown, is_running):
 
             if expired:
                 print(
-                    "\n[타이머] 자동 종료 타이머가 끝나 인덕션을 자동으로 끕니다.\n> ",
+                    "\n[타이머] 타이머가 끝나 가열을 멈추고 대기 상태로 전환합니다.\n> ",
                     end="", flush=True,
                 )
-                shutdown()
+                on_timer_finished()
                 session_id = _record_cooking_session("completed")
                 with _lock:
                     _timer_ends_at = None
                 try:
                     _induction_ref.set(
                         {
-                            "powerOn": False,
+                            "powerOn": True,
                             "isCooking": False,
                             "heatLevel": 0,
                             "timerEndsAt": firestore.DELETE_FIELD,

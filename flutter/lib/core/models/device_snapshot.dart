@@ -54,6 +54,15 @@ class DeviceSnapshot {
     return !flameDetected && coPpm < 100 && currentTemperature <= 100;
   }
 
+  /// Flutter에서 판단하는 보수적인 복합 화재 강제 차단 조건.
+  /// 사용자 온도 자동 차단 설정을 꺼도 이 조건은 계속 적용된다.
+  bool get requiresForcedSafetyShutdown {
+    return isPoweredOn &&
+        currentTemperature >= SafetyPolicy.forcedShutdownTemperatureCelsius &&
+        coPpm >= SafetyPolicy.forcedShutdownCoPpm &&
+        flameDetected;
+  }
+
   bool get isTimerActive =>
       timerEndsAt != null && timerEndsAt!.isAfter(DateTime.now());
 

@@ -1,11 +1,13 @@
 # Firebase 설정 필요
 
-이 저장소는 공개(public)라서 Firebase API 키가 포함된 클라이언트 설정 파일은
-올리지 않았습니다. 아래 파일들을 직접 생성해야 앱이 빌드됩니다:
+이 저장소는 공개(public)라서 Firebase 클라이언트 설정 파일은 올리지 않았습니다.
+Android APK를 빌드하려면 아래 파일을 직접 준비해야 합니다:
 
 - `android/app/google-services.json`
-- `ios/Runner/GoogleService-Info.plist`
-- `lib/firebase_options.dart`
+
+iOS를 빌드할 때는 `ios/Runner/GoogleService-Info.plist`도 필요합니다. 웹 등
+다른 플랫폼까지 구성할 때는 FlutterFire CLI로 `lib/firebase_options.dart`를
+추가 생성할 수 있습니다.
 
 Firebase 콘솔에서 프로젝트를 만든 뒤, FlutterFire CLI로 생성하세요:
 

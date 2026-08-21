@@ -107,6 +107,9 @@ class _RecordingNotificationService implements SystemNotificationService {
   Future<void> showGuardNotification(GuardNotification notification) async {}
 
   @override
+  Future<void> showCookingInProgress(DateTime startedAt) async {}
+
+  @override
   Future<void> showCookingTimer(DateTime endsAt) async {
     timerEndsAt = endsAt;
   }

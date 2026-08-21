@@ -1,10 +1,17 @@
 plugins {
     id("com.android.application")
     // START: FlutterFire Configuration
-    id("com.google.gms.google-services")
+    id("com.google.gms.google-services") apply false
     // END: FlutterFire Configuration
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// 공개 저장소에는 Firebase 클라이언트 설정을 넣지 않는다. 설정 파일이 있는
+// 실서비스 빌드에서만 Google Services 플러그인을 적용하고, 로컬 데모 빌드는
+// Firebase 없이도 컴파일할 수 있게 한다.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 android {

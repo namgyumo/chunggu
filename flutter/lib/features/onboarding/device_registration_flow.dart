@@ -154,7 +154,7 @@ class _DeviceRegistrationFlowState extends State<DeviceRegistrationFlow> {
     if (_isScanning) return;
     final deviceKey = _extractDeviceKey(payload);
     if (deviceKey == null) {
-      setState(() => _qrError = '키친가드 기기 키가 포함된 QR 코드가 아닙니다.');
+      setState(() => _qrError = '헤스티아 기기 키가 포함된 QR 코드가 아닙니다.');
       return;
     }
     setState(() {
@@ -243,7 +243,7 @@ class _WelcomeScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 14),
                           const Text(
-                            '기기 키를 등록하면 키친가드가\n우리 집 주방 상태를 안전하게 살펴드려요.',
+                            '기기 키를 등록하면 헤스티아가\n우리 집 주방 상태를 안전하게 살펴드려요.',
                             style: TextStyle(
                               color: Color(0xFFB8C2D8),
                               fontSize: 15,
@@ -582,7 +582,7 @@ class _CompletedContent extends StatelessWidget {
       iconColor: Colors.white,
       iconBackground: AppColors.green,
       title: '기기 등록이 완료됐어요',
-      description: '이제 키친가드에서 우리 집 주방 상태를\n확인하고 안전 기능을 사용할 수 있어요.',
+      description: '이제 헤스티아에서 우리 집 주방 상태를\n확인하고 안전 기능을 사용할 수 있어요.',
       keyLabel: maskedKey,
       trailing: const Icon(Icons.check_circle_rounded, color: AppColors.green),
       completed: true,
@@ -715,7 +715,7 @@ class _DeviceCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Kitchen Guard KG-01',
+                  'HESTIA KG-01',
                   style: TextStyle(
                     color: AppColors.ink,
                     fontSize: 15,
@@ -1099,7 +1099,7 @@ class _BottomAction extends StatelessWidget {
           icon: Icon(
             isCompleted ? Icons.arrow_forward_rounded : Icons.hourglass_top,
           ),
-          label: Text(isCompleted ? '키친가드 시작하기' : '기기 확인 중…'),
+          label: Text(isCompleted ? '헤스티아 시작하기' : '기기 확인 중…'),
         ),
       ),
     );
@@ -1121,20 +1121,39 @@ class _BrandMark extends StatelessWidget {
             borderRadius: BorderRadius.circular(13),
             border: Border.all(color: Colors.white12),
           ),
-          child: const Icon(
-            Icons.shield_rounded,
-            color: AppColors.orange,
-            size: 23,
+          clipBehavior: Clip.antiAlias,
+          child: Image.asset(
+            'assets/branding/hestia_logo.png',
+            fit: BoxFit.cover,
+            semanticLabel: '헤스티아 로고',
           ),
         ),
         const SizedBox(width: 11),
-        const Text(
-          '키친가드',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 19,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.5,
+        const Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '헤스티아',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
+              ),
+              SizedBox(height: 1),
+              Text(
+                '우리 집을 안전하게 지키는 인덕션 관리 앱',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Color(0xFFB8C2D8),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
           ),
         ),
       ],

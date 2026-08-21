@@ -439,6 +439,21 @@ class MockDeviceRepository extends DeviceRepository {
     notifyListeners();
   }
 
+  /// 데모와 위젯 테스트에서 센서 조합을 재현한다.
+  void simulateSensorReading({
+    required double temperature,
+    required int coPpm,
+    required bool flameDetected,
+  }) {
+    _snapshot = _snapshot.copyWith(
+      currentTemperature: temperature,
+      coPpm: coPpm,
+      flameDetected: flameDetected,
+      lastUpdated: DateTime.now(),
+    );
+    notifyListeners();
+  }
+
   void _tick() {
     if (!_snapshot.isCooking ||
         _snapshot.connection == DeviceConnection.offline) {

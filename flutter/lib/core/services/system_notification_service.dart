@@ -11,6 +11,8 @@ abstract interface class SystemNotificationService {
 
   Future<void> showGuardNotification(GuardNotification notification);
 
+  Future<void> showCookingInProgress(DateTime startedAt);
+
   Future<void> showCookingTimer(DateTime endsAt);
 
   Future<void> cancelCookingTimer();
@@ -35,6 +37,9 @@ class NoopSystemNotificationService implements SystemNotificationService {
 
   @override
   Future<void> showGuardNotification(GuardNotification notification) async {}
+
+  @override
+  Future<void> showCookingInProgress(DateTime startedAt) async {}
 
   @override
   Future<void> showCookingTimer(DateTime endsAt) async {}

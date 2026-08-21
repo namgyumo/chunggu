@@ -60,6 +60,13 @@ def shutdown_induction():
     mqtt_bridge.publish_cmd(DEVICE_ID, False, 0)
 
 
+def finish_cooking():
+    """인덕션 전원은 유지하고 가열만 멈춘다."""
+    power, _heat, _online = mqtt_bridge.get_state()
+    if power:
+        mqtt_bridge.publish_cmd(DEVICE_ID, True, 0)
+
+
 def get_last_temp():
     return _last_temp_c
 
@@ -130,7 +137,7 @@ def main():
     ).start()
     threading.Thread(
         target=firestore_sync.timer_watchdog_thread,
-        args=(get_esp_power, shutdown_induction, is_running),
+        args=(get_esp_power, finish_cooking, is_running),
         daemon=True,
     ).start()
     threading.Thread(
